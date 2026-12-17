@@ -13,6 +13,7 @@ import {
   computeDevelopment,
   extractBatches,
   isKnobType,
+  isAutoMark,
   nextCrackType
 } from './roast.js';
 import { buildAlog } from './alog.js';
@@ -178,6 +179,8 @@ async function handleConnectClick() {
     setAlert('');
     setStatus('正在請求 CH340 USB 授權…');
     const info = await usb.connectInteractive();
+    // An automatic reconnect was already opening the adapter: it reports for itself.
+    if (!info) return;
     consecutiveFailSec = 0;
     updateUsbPill();
     setStatus(`已連線 CH340（版本 ${info.chipVersion.join(',')}，LCR ${info.lcrAfter.join(',')}）`);
@@ -280,7 +283,7 @@ async function runSlot() {
         };
         samples.push(missedRow);
         assist.onSample(missedRow);
-        store.putSample(missedRow).catch(() => {});
+        store.putSample(missedRow).catch((err) => setAlert(`讀值本機保存失敗：${err.message}`));
       }
       nextSlot = curSlot;
     }
@@ -499,14 +502,21 @@ async function finalizeSession() {
     }
   }
 
-  const pkg = await buildSessionPackage({
-    sessionMeta: closingMeta,
-    samples: closingSamples,
-    events: closingEvents,
-    batches,
-    alogMap
-  });
-  await store.enqueueOutbox(pkg);
+  try {
+    const pkg = await buildSessionPackage({
+      sessionMeta: closingMeta,
+      samples: closingSamples,
+      events: closingEvents,
+      batches,
+      alogMap
+    });
+    await store.enqueueOutbox(pkg);
+  } catch (err) {
+    // Readings and marks stay in the device database and the session stays open there:
+    // a reload resumes it, and 結束 can be held again.
+    setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理後再按結束）`);
+    return;
+  }
 
   $('controls').classList.add('hidden');
   $('startBar').classList.remove('hidden');
@@ -562,7 +572,9 @@ async function refreshCatalogSilent() {
     const res = await postToBridge(cfg, 'catalog', {});
     saveCachedCatalog(res.beans || [], res.updated_utc || Date.now());
     populateCatalog(res.beans || []);
-  } catch (_e) {}
+  } catch (err) {
+    setStatus(`豆單未更新：${err.message}`);
+  }
 }
 
 function updateOutboxBadge(count) {
@@ -635,10 +647,12 @@ function paintUi() {
   const undoLeftMs = roast.lastEvent && roast.lastEvent.event !== 'end'
     ? UNDO_WINDOW_MS - (nowRelMs - roast.lastEvent.confirm_ms)
     : -1;
-  const canUndo = active && undoLeftMs >= 0;
+  const autoUndo = active && isAutoMark(roast.lastEvent);
+  const canUndo = active && (undoLeftMs >= 0 || autoUndo);
   // A knob change that is still grouping can always be taken back.
   $('btnUndo').disabled = !canUndo && !(knobBar && knobBar.hasPending());
-  $('btnUndo').textContent = canUndo ? `撤回 (${Math.ceil(undoLeftMs / 1000)}s)` : '撤回';
+  $('btnUndo').textContent = undoLeftMs >= 0 && active ? `撤回 (${Math.ceil(undoLeftMs / 1000)}s)`
+    : autoUndo ? `撤回自動${roast.lastEvent.event === 'charge' ? '入豆' : '下豆'}` : '撤回';
 
   const dropUndoActive = roast.lastEvent && roast.lastEvent.event === 'drop' && undoLeftMs >= 0;
   $('btnEnd').disabled = !active || roast.live || dropUndoActive;
@@ -677,7 +691,10 @@ async function renderOutbox() {
     div.className = 'outbox-item';
     const badgeText = item.status === 'synced' ? '✅ 已同步 Drive' : (item.status === 'error' ? `⚠ 失敗：${item.lastError}` : '⏳ 待上傳');
     const batches = (item.payload && item.payload.summary_rows) ? item.payload.summary_rows.length : 0;
-    div.innerHTML = `<strong>${item.sessionId}</strong> (${batches} 鍋) · ${badgeText}`;
+    // Text only: the error comes from the server reply and is stored, so it must never be markup.
+    const strong = document.createElement('strong');
+    strong.textContent = item.sessionId;
+    div.append(strong, ` (${batches} 鍋) · ${badgeText}`);
     if (item.driveUrl) {
       const link = document.createElement('a');
       link.href = item.driveUrl;
@@ -737,6 +754,12 @@ function closeDrawer() {
 
 // A scanned or opened setup: store it, show it, and prove it works right away.
 function applySetup(cfg) {
+  // A link must not silently send every future upload somewhere else.
+  const cur = loadSyncConfig();
+  if (cur.url && (cur.url !== cfg.url || cur.secret !== cfg.secret)) {
+    const id = cfg.url.split('/')[5] || '';
+    if (!window.confirm(`改用新的 Google 設定？\n…${id.slice(-10)}`)) return;
+  }
   saveSyncConfig(cfg.url, cfg.secret);
   openDrawer();
   $('driveDiag').textContent = '已匯入設定，測試中…';
@@ -787,8 +810,11 @@ async function boot() {
     nowMs: () => (session ? Math.max(0, performance.now() - session.originMono) : 0),
     // A tapped suggestion is recorded as a human event at the detected moment.
     record: (type, tMs, note) => {
-      if (!session) return;
-      recordHumanEvent(type, { pressMono: session.originMono + tMs, confirmMono: performance.now(), note });
+      if (!session) return Promise.resolve(false);
+      return recordHumanEvent(type, { pressMono: session.originMono + tMs, confirmMono: performance.now(), note }).then((ok) => {
+        if (ok && note.startsWith('auto-unconfirmed')) setStatus(type === 'charge' ? '自動記入豆 · 可撤回' : '自動記下豆 · 可撤回');
+        return ok;
+      });
     }
   });
   const plan = loadPlan();
@@ -837,6 +863,22 @@ async function boot() {
       setStatus(`USB 中斷：${reason}`);
     }
   });
+  // An adapter already allowed once reconnects by itself: at start (page reload mid-roast)
+  // and whenever it is plugged in again. No chooser, no tap.
+  const autoReconnect = async () => {
+    if (simMode) return;
+    try {
+      if (await usb.tryAutoReconnect()) {
+        consecutiveFailSec = 0;
+        updateUsbPill();
+        setStatus('EL600 已自動重新連線');
+      }
+    } catch (err) {
+      setStatus(`自動重連失敗：${err.message}`);
+    }
+  };
+  if (navigator.usb) navigator.usb.addEventListener('connect', autoReconnect);
+  autoReconnect();
 
   // Bind UI actions
   $('btnConnect').onclick = handleConnectClick;
@@ -1015,4 +1057,4 @@ async function boot() {
   drawCurve();
 }
 
-boot();
+boot().catch((err) => setAlert(`啟動失敗：${err.message}（重新整理再試）`));

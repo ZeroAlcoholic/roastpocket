@@ -192,20 +192,26 @@ function handleUpload_(cfg, payload, payloadSha) {
       sessionFolder = getOrCreateSubfolder_(sessionFolder, 'rev-' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMdd-HHmmss'));
     }
 
+    // A retry after a run that stopped half way (timeout, quota) finds some files already
+    // there and no receipt: those files are kept, not written twice.
+    var retry = !existingReceipt;
     var written = [];
     for (var name in files) {
       if (!Object.prototype.hasOwnProperty.call(files, name)) continue;
-      if (!/^[A-Za-z0-9_.\-]+$/.test(name)) continue;
+      if (!/^[A-Za-z0-9_.\-]+$/.test(name) || name === '_receipt.txt') continue;
+      if (retry && findFileByName_(sessionFolder, name)) continue;
       sessionFolder.createFile(name, String(files[name]), MimeType.PLAIN_TEXT);
       written.push(name);
     }
     // Append batch summary rows to RoastLog tab.
     if (logSheet) {
       var folderUrl = sessionFolder.getUrl();
+      var already = retry ? loggedBatches_(logSheet, sessionId) : {};
       for (var i = 0; i < summaryRows.length; i++) {
         var r = summaryRows[i];
-        logSheet.appendRow([
-          r.session_id || sessionId,
+        if (already[String(r.batch)]) continue;
+        logSheet.appendRow(sheetSafe_([
+          sessionId,
           r.batch || '',
           r.roast_date || '',
           r.bean_id || '',
@@ -221,7 +227,7 @@ function handleUpload_(cfg, payload, payloadSha) {
           '', // cup_score (fill after resting)
           '', // notes
           folderUrl
-        ].concat(METRIC_COLUMNS.map(function (k) { return r[k] !== undefined ? r[k] : ''; })));
+        ].concat(METRIC_COLUMNS.map(function (k) { return r[k] !== undefined ? r[k] : ''; }))));
       }
     }
 
@@ -242,8 +248,9 @@ function handleUpload_(cfg, payload, payloadSha) {
 }
 
 function readBeans_(ss, tabName) {
-  var sheet = ss.getSheetByName(tabName) || ss.getSheets()[0];
-  if (!sheet) return [];
+  // No guessing another tab: with one spreadsheet for both lists, that could be RoastLog.
+  var sheet = ss.getSheetByName(tabName);
+  if (!sheet) throw new Error('豆單試算表找不到頁籤「' + tabName + '」：請確認名稱，或在指令碼屬性設定 BEAN_TAB');
   var values = sheet.getDataRange().getValues();
   if (values.length < 2) return [];
   var headers = values[0].map(function (h) { return String(h || '').trim(); });
@@ -275,6 +282,24 @@ var METRIC_COLUMNS = [
   'dry_pct', 'maillard_pct', 'dev_pct', 'ror_fc', 'ror_drop', 'auc', 'shape_flags',
   'amb_c', 'amb_rh', 'amb_hpa', 'sc_s', 'sc_c'
 ];
+
+// Text from the phone (bean names come from another account's sheet) is written as text:
+// a leading = + - @ would otherwise make Sheets run it as a formula.
+function sheetSafe_(row) {
+  return row.map(function (v) {
+    return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v;
+  });
+}
+
+// Batches of this session already in RoastLog (column A session id, column B batch).
+function loggedBatches_(sheet, sessionId) {
+  var seen = {};
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]) === sessionId) seen[String(values[i][1])] = true;
+  }
+  return seen;
+}
 
 function ensureLogSheet_(ss, tabName) {
   var sheet = ss.getSheetByName(tabName);

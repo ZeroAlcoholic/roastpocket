@@ -137,7 +137,7 @@ export class RoastStateMachine {
     if (type === 'undo') {
       return !!this.lastEvent &&
         this.lastEvent.event !== 'end' &&
-        (confirmMs - this.lastEvent.confirm_ms) <= UNDO_WINDOW_MS;
+        ((confirmMs - this.lastEvent.confirm_ms) <= UNDO_WINDOW_MS || isAutoMark(this.lastEvent));
     }
     // Double-tap guard: only between two marks of the same kind, or two non-knob marks.
     // Knob notes are grouped by the knob bar and often sit right next to another mark
@@ -234,6 +234,10 @@ export class RoastStateMachine {
     this.lastEvent = ev;
   }
 }
+
+// A charge/drop recorded because nobody answered the suggestion. Nobody was watching when it
+// happened, so it stays undoable (as the latest mark) without the 10 s limit.
+export const isAutoMark = (ev) => !!ev && typeof ev.note === 'string' && ev.note.startsWith('auto-unconfirmed');
 
 // Which crack the crack button records next: 'crack', then 'crack2', then nothing.
 export function nextCrackType(r) {

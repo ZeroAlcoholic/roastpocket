@@ -124,3 +124,37 @@ test('crack button double tap: a second tap right after first crack is not a sec
   assert.equal(m.record('crack2', { pressMs: 499999, confirmMs: 480000 + CRACK2_MIN_GAP_MS - 1, utcMs: 0 }), null, 'a knob change in between does not open the gate');
   assert.ok(m.record('crack2', { pressMs: 500000, confirmMs: 480000 + CRACK2_MIN_GAP_MS, utcMs: 0 }), 'real second crack');
 });
+
+// --- A roaster who forgets to tap -------------------------------------------------------
+
+test('forgot yellow and first crack: dry end from 150 °C, first crack estimated and marked, Artisan gets no fake FCs', () => {
+  for (const sc of scenarioMatrix()) {
+    const { samples, truth } = simulateRoast(sc);
+    const m = new RoastStateMachine();
+    m.record('charge', { pressMs: truth.chargeSec * 1000, confirmMs: truth.chargeSec * 1000 + 1000, utcMs: 0 });
+    m.record('drop', { pressMs: truth.dropSec * 1000, confirmMs: truth.dropSec * 1000 + 1000, utcMs: 0 });
+    const [b] = extractBatches(m.events);
+    const p = computeProfile(samples, { chargeMs: b.charge.press_ms, crackMs: null, yellowMs: null, dropMs: b.drop.press_ms });
+    assert.equal(p.dryEnd.source, 'bt>=150', `${sc.id}: dry end from temperature`);
+    assert.equal(p.fc.source, 'bt>=196', `${sc.id}: first crack estimated`);
+    // The simulated probe reads 198 °C at first crack: the 196 °C estimate lands just before it.
+    const lead = truth.fcSec - truth.chargeSec - p.fc.sec;
+    assert.ok(lead >= 0 && lead <= 45, `${sc.id}: estimate ${lead.toFixed(0)} s before true first crack`);
+    assert.ok(p.devSec > 0 && p.dtrPct > 0, `${sc.id}: development numbers still computed`);
+    const k = Object.fromEntries(summaryKpis(p).map(([l, v, s]) => [l, { v, s }]));
+    assert.ok(k['一爆（估）'], `${sc.id}: summary says the first crack is estimated`);
+    const alog = buildAlog(b, samples, {});
+    assert.equal(Number(alog.match(/'timeindex': \[([^\]]*)\]/)[1].split(',')[2]), 0, 'no FCs index');
+    assert.doesNotMatch(alog, /'FCs_time'|'finishphasetime'|'fcs_ror'/, `${sc.id}: no estimate in Artisan`);
+    assert.match(alog, /'dryphasetime'/);
+  }
+});
+
+test('first crack tapped: no estimate replaces it', () => {
+  const sc = scenarioMatrix()[10];
+  const { samples, truth } = simulateRoast(sc);
+  const p = computeProfile(samples, { chargeMs: truth.chargeSec * 1000, crackMs: truth.fcSec * 1000, dropMs: truth.dropSec * 1000 });
+  assert.equal(p.fc.source, 'marked');
+  assert.ok(Math.abs(p.fc.sec - (truth.fcSec - truth.chargeSec)) < 0.01);
+  assert.ok(summaryKpis(p).some(([l]) => l === '一爆'));
+});

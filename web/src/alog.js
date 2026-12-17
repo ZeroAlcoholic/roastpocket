@@ -22,7 +22,7 @@ function alogComputed(p, slice, chargeIdx) {
     put('TP_idx', slice.findIndex((s) => s.tMs >= tMs));
   }
   if (p.dryEnd) { put('DRY_time', p.dryEnd.sec); put('DRY_BT', p.dryEnd.tempC); }
-  if (p.fc) { put('FCs_time', p.fc.sec); put('FCs_BT', p.fc.tempC); }
+  if (p.fc && p.fc.source === 'marked') { put('FCs_time', p.fc.sec); put('FCs_BT', p.fc.tempC); }
   if (p.sc) { put('SCs_time', p.sc.sec); put('SCs_BT', p.sc.tempC); }
   if (p.drop) { put('DROP_time', p.drop.sec); put('DROP_BT', p.drop.tempC); put('totaltime', p.drop.sec); }
   const ph = p.phases || {};
@@ -33,16 +33,23 @@ function alogComputed(p, slice, chargeIdx) {
     put(`${name}_phase_delta_temp`, x.deltaC);
     put(`${name}_phase_ror`, x.ror);
   };
+  // Phases split at first crack only when first crack was tapped (an estimate is not an
+  // Artisan event; the app's own summary shows it, marked as estimated).
+  const fcMarked = !!(p.fc && p.fc.source === 'marked');
   phase('dry', 'drying');
-  phase('mid', 'maillard');
-  phase('finish', 'development');
+  if (fcMarked) {
+    phase('mid', 'maillard');
+    phase('finish', 'development');
+  }
   if (p.aucPhases) {
     put('dry_phase_AUC', p.aucPhases.drying);
-    put('mid_phase_AUC', p.aucPhases.maillard);
-    put('finish_phase_AUC', p.aucPhases.development);
+    if (fcMarked) {
+      put('mid_phase_AUC', p.aucPhases.maillard);
+      put('finish_phase_AUC', p.aucPhases.development);
+    }
   }
   put('total_ror', p.totalRor);
-  put('fcs_ror', p.rorAtFc);
+  if (fcMarked) put('fcs_ror', p.rorAtFc);
   put('AUC', p.auc);
   if (p.auc !== null) { c.AUCbase = AUC_BASE_C; c.AUCbegin = 'TP'; }
   put('weight_loss', p.weightLossPct);

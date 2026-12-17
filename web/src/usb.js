@@ -65,8 +65,8 @@ export class El600UsbClient {
     const devices = await navigator.usb.getDevices();
     const match = devices.find((d) => d.vendorId === CH340_VENDOR_ID && d.productId === CH340_PRODUCT_ID);
     if (!match) return false;
-    await this._openDevice(match);
-    return true;
+    // null: a connect was already in progress (it reports for itself).
+    return !!(await this._openDevice(match));
   }
 
   async _openDevice(dev) {

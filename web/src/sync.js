@@ -83,7 +83,8 @@ export function loadCachedCatalog() {
   try {
     const raw = localStorage.getItem(CATALOG_KEY);
     if (!raw) return { updatedUtc: null, beans: [] };
-    return JSON.parse(raw);
+    const c = JSON.parse(raw);
+    return Array.isArray(c && c.beans) ? c : { updatedUtc: null, beans: [] };
   } catch (_e) {
     return { updatedUtc: null, beans: [] };
   }
@@ -204,7 +205,11 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       : null;
     const v = (x) => (x === null || x === undefined || (typeof x === 'number' && !Number.isFinite(x)) ? '' : x);
     const r1 = (x) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(1)) : '');
-    const flags = p && p.shape ? ['crash', 'flick', 'stall', 'preFcBump'].filter((k) => p.shape[k] && p.shape[k].detected).join(' ') : '';
+    const flags = p ? [
+      ...(p.shape ? ['crash', 'flick', 'stall', 'preFcBump'].filter((k) => p.shape[k] && p.shape[k].detected) : []),
+      // First crack not tapped: the dev numbers in this row come from the temperature estimate.
+      ...(p.fc && p.fc.source !== 'marked' ? ['fc_est'] : [])
+    ].join(' ') : '';
     const metrics = p ? {
       tp_s: v(p.tp && p.tp.sec), tp_c: v(p.tp && p.tp.tempC),
       dry_s: v(p.dryEnd && p.dryEnd.sec), dry_src: v(p.dryEnd && p.dryEnd.source),
@@ -226,10 +231,11 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       bean_name: b.beanName || '',
       in_g: b.inG ?? '',
       charge_c: nearestTemp(chargeMs),
-      crack_s: crackSec,
+      // First crack not tapped: time and DTR come from the estimate, like dev_s (flagged fc_est).
+      crack_s: crackSec === '' && p && p.fc ? Math.round(p.fc.sec) : crackSec,
       drop_s: totalSec,
       drop_c: nearestTemp(dropMs),
-      dtr_pct: dtrPct
+      dtr_pct: dtrPct === '' && p && p.dtrPct != null ? Number(p.dtrPct.toFixed(1)) : dtrPct
     };
   });
 

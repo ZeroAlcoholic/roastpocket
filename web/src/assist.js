@@ -74,7 +74,14 @@ export class LiveAssist {
         if (navigator.vibrate) { try { navigator.vibrate([80, 60, 80]); } catch (_e) {} }
       }
     }
-    if (this.pending && this.d.nowMs() - this.pending.atMs > SUGGEST_TTL_MS) this.dropSuggestion(this.pending);
+    // Nobody answered: a forgotten charge/drop is still recorded, at the detected moment and
+    // marked as automatic. Only 不是 throws a suggestion away; 撤回 takes an auto mark back.
+    if (this.pending && this.d.nowMs() - this.pending.atMs > SUGGEST_TTL_MS) {
+      const p = this.pending;
+      this.pending = null;
+      // Refused (session ended, out of order): forget it like a dismissed one.
+      Promise.resolve(this.d.record(p.type, p.tMs, `auto-unconfirmed:${p.method}`)).then((ok) => { if (!ok) this.dropSuggestion(p); });
+    }
   }
 
   // Dismissed or expired: the detector forgets its unconfirmed step, then follows the
@@ -91,6 +98,13 @@ export class LiveAssist {
     const r = this.d.getRoast();
     this.detector.syncFromRoast({ live: r.live, chargeMs: r.chargeMs, crackMs: r.crackMs, lastDropMs: r.lastDropMs });
     if (this.pending && ((this.pending.type === 'charge' && r.live) || (this.pending.type === 'drop' && !r.live))) this.pending = null;
+    // A roast mark tapped after the detected drop moment proves the beans were still in:
+    // that drop suggestion was wrong and must not be recorded later, behind the mark.
+    // (Knob changes do not count: turning heat down right after a drop is normal.)
+    const last = r.lastEvent;
+    if (this.pending && this.pending.type === 'drop' && last && ['yellow', 'crack', 'crack2'].includes(last.event) && last.press_ms > this.pending.tMs) {
+      this.dropSuggestion(this.pending);
+    }
   }
 
   // Snapshot the batch that just dropped as the reference for the next one.

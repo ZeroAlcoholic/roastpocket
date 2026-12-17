@@ -6,6 +6,7 @@
 // Status findings always carry an icon and a word; color is never the only cue.
 
 import { fmtMmSs, textWidth } from './chart.js';
+import { FC_EST_C } from './profile.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -181,7 +182,7 @@ export function summaryKpis(p) {
   const signed = (x) => (x !== null && x !== undefined ? `${x >= 0 ? '+' : ''}${x.toFixed(1)}°` : '');
   return [
     ['總時間', p.totalSec != null ? fmtMmSs(p.totalSec) : '—', p.charge && p.charge.tempC !== null ? `入豆 ${deg(p.charge.tempC)}` : ''],
-    ['一爆', p.fc ? fmtMmSs(p.fc.sec) : '—', p.fc ? deg(p.fc.tempC) : ''],
+    [p.fc && p.fc.source !== 'marked' ? '一爆（估）' : '一爆', p.fc ? fmtMmSs(p.fc.sec) : '—', p.fc ? deg(p.fc.tempC) : ''],
     ['一爆→下豆', p.devSec != null ? fmtMmSs(p.devSec) : '—', p.devSec != null ? [signed(p.devDeltaC), p.dtrPct != null ? `${p.dtrPct.toFixed(1)}%` : ''].filter(Boolean).join(' · ') : ''],
     ['下豆', p.drop && p.drop.tempC !== null ? deg(p.drop.tempC) : '—', p.sc ? `二爆 ${fmtMmSs(p.sc.sec)} ${deg(p.sc.tempC)}`.trim() : '']
   ];
@@ -215,7 +216,7 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
       ${row('入豆溫', num(p.charge.tempC, ' °C'))}
       ${row('回溫點', tv(p.tp))}
       ${row(p.dryEnd && p.dryEnd.source === 'marked' ? '轉黃' : '乾燥結束 150°', tv(p.dryEnd))}
-      ${row('一爆', tv(p.fc))}
+      ${row(p.fc && p.fc.source !== 'marked' ? `一爆（估 ${FC_EST_C}°）` : '一爆', tv(p.fc))}
       ${p.sc ? row('二爆', tv(p.sc)) : ''}
       ${row('下豆', tv(p.drop))}
       ${row('發展', p.devSec != null ? `${fmtMmSs(p.devSec)} · ${p.dtrPct.toFixed(1)}% · ΔT ${num(p.devDeltaC, '°')}` : '—')}

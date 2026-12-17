@@ -10,10 +10,12 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write   # only to delete this run's site artifact after deploying
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # A running deploy finishes; the next one waits (cancelling mid-deploy can leave Pages stale).
+  cancel-in-progress: false
 
 jobs:
   test-and-deploy:
@@ -39,3 +41,12 @@ jobs:
           retention-days: 1
       - id: deploy
         uses: actions/deploy-pages@v4
+      # The site artifact holds the page's real file names; on a public repo signed-in users
+      # could download it. It is not needed once deployed (or once the deploy failed).
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --jq '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          done

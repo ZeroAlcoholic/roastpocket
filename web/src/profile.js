@@ -15,6 +15,9 @@
 import { olsRorSeries } from './ror.js';
 
 export const DRY_END_C = 150;
+// First crack untapped: the finished batch still gets its development numbers, from the
+// first reading at this temperature (typical first crack on the bean probe), marked estimated.
+export const FC_EST_C = 196;
 export const AUC_BASE_C = 100;
 
 export const SHAPE = Object.freeze({
@@ -179,7 +182,10 @@ export function computeProfile(samples, events, extra = {}) {
     if (s) out.dryEnd = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${DRY_END_C}` };
   }
   if (events.crackMs !== null && events.crackMs !== undefined) {
-    out.fc = { sec: rel(events.crackMs), tempC: r1(validAt(samples, events.crackMs)?.tempC ?? null) };
+    out.fc = { sec: rel(events.crackMs), tempC: r1(validAt(samples, events.crackMs)?.tempC ?? null), source: 'marked' };
+  } else if (out.complete && tp) {
+    const s = ok.find((x) => x.tMs > tp.tMs && x.tempC >= FC_EST_C);
+    if (s) out.fc = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${FC_EST_C}` };
   }
   if (events.crack2Ms !== null && events.crack2Ms !== undefined) {
     out.sc = { sec: rel(events.crack2Ms), tempC: r1(validAt(samples, events.crack2Ms)?.tempC ?? null) };
@@ -220,7 +226,7 @@ export function computeProfile(samples, events, extra = {}) {
     for (const p of out.ror) if (p.ror !== null && p.tMs <= tMs + 1500 && (!best || Math.abs(p.tMs - tMs) < Math.abs(best.tMs - tMs))) best = p;
     return best && Math.abs(best.tMs - tMs) <= 3000 ? r1(best.ror) : null;
   };
-  if (out.fc) out.rorAtFc = rorNear(events.crackMs);
+  if (out.fc) out.rorAtFc = rorNear(chargeMs + out.fc.sec * 1000);
   if (out.drop) out.rorAtDrop = rorNear(events.dropMs);
   if (out.tp && out.drop && out.drop.sec > out.tp.sec) {
     out.totalRor = r1(((out.drop.tempC - out.tp.tempC) / (out.drop.sec - out.tp.sec)) * 60);
