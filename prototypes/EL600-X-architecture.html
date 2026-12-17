@@ -1,0 +1,130 @@
+﻿<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EL600 × Xperia X｜架構決策與採集驗收</title>
+<style>
+*{box-sizing:border-box}body{max-width:1000px;margin:auto;padding:24px 5% 80px;background:#f5f4ec;color:#15372e;font:16px/1.75 system-ui,"Microsoft JhengHei",sans-serif}a{color:#096952}header,nav,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{padding-bottom:14px;border-bottom:1px solid #bdcec1}h1{font-size:clamp(26px,4vw,40px);line-height:1.3;margin-bottom:8px}h2{font-size:23px;margin:36px 0 10px}h3{font-size:17px;margin:12px 0 6px}p{margin:8px 0 14px}small{color:#486559}section,article{padding:16px;background:#fffefa;border:1px solid #d7ded3;border-radius:14px}section{margin-top:18px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.core{background:#103e34;color:#f4f9ee}.core b{color:#99e1bc}.pill{display:inline-block;padding:4px 10px;border-radius:10px;color:#14503b;background:#dcece0;font-size:14px}table{border-collapse:collapse;width:100%;font-size:15px}td,th{text-align:left;vertical-align:top;padding:10px 7px;border-bottom:1px solid #ccd7cd}th{background:#e4ece4}td:first-child{font-weight:bold;width:20%}code,td{overflow-wrap:anywhere}code{background:#e5ebe5;padding:2px 4px}ol,ul{padding-left:23px}li{margin:9px 0}button,input,select{font:inherit;max-width:100%;min-height:46px;padding:8px;border:1px solid #9bb6aa;background:white;border-radius:8px;color:inherit}button,select,summary{cursor:pointer}button{background:#135c47;color:white;padding:9px 15px}#result{white-space:pre-wrap;overflow-wrap:anywhere;background:#e8efe7;padding:15px;border-radius:10px;margin-top:12px;font-variant-numeric:tabular-nums}.warn{border-left:4px solid #ad6521;background:#fff0d7;padding:12px}summary{font-weight:bold}footer{margin:30px 0}@media(max-width:640px){.grid{grid-template-columns:1fr}td,th{padding:8px 4px;font-size:14px}section{padding:12px}}
+</style></head><body>
+<header><b>EL600　／　Xperia X　·　2026-12-16</b><a href="EL600-手機直連烘焙紀錄-規劃書.html">完整規劃書 ↗</a></header>
+<h1>一支手機記完整場，有網路就排傳</h1>
+<p>先驗證 F5121 能否獨立供電、持續讀溫及可靠保存三小時。<a href="EL600-spec-v1.1.html">平台未定案，先驗網頁，再評估原生服務。</a>下方驗收工具可離線分析未來採集器的測試檔。</p>
+<nav><a href="#system">部署</a><a href="#record">記錄與復原</a><a href="#test">實機驗收</a><a href="#check">檢查 CSV</a><a href="EL600-handlog.html">現用手記 ↗</a></nav>
+<h2 id="system">01　哪些設備必須在場？</h2>
+<div class="grid"><article><b>機器　／　人手操作</b><p>入豆、風門、火力、下豆都由人控制。USB 僅供讀取探針。變溫、斷線、到時均不觸發鍋次或扣帳。</p></article><article class="core"><b>Xperia X　／　現場唯一記帳端</b><p>USB 採集、計時、曲線、人工按鍵、離線豆單與庫存均在本機。只有手機和烘豆機就能完成全場。</p></article><article><b>家中　／　非必需連線</b><p>電腦管理豆單、排程、Artisan 分析。NAS 保存核驗後的場次包。Pixel 3 僅在必要時接手。</p></article></div>
+<p class="warn">先按 NAS 僅提供檔案共享設計。手動傳檔只作救援。正式版須自動續傳並核驗。Android 8 僅接可信區網，不在舊手機持有 NAS 管理權限。</p>
+<h3>單機證據如何影響設計</h3>
+<table><tr><th>已知</th><th>設計決策</th><th>尚待實測</th></tr>
+<tr><td>Android 8、可用 RAM 約 1,546 MB</td><td>先測 WebUSB、背景持續與本機儲存。原生候選為 Java 試作，僅保留必要畫面與曲線。</td><td>輸入延遲、旋轉、鎖屏、回前景。現有手記獨立作備援。</td></tr>
+<tr><td>學習容量 2,404 mAh</td><td>三小時保留 30% 時，平均電池電流預算約 561 mA。這是容量推算。PC USB 淨充電不能推算 OTG 續航。</td><td>用實際轉接線、亮度、畫面和 CH340 測整場。記起訖電量、電池溫度、是否充電。不要假設可同時充電。</td></tr>
+<tr><td>4K fsync 平均 18.6 ms，eMMC 壽命未知</td><td>寫入離開 UI 執行緒。先以每秒提交作可靠度基準，再對比五秒合併提交。比較提交尾端延遲、實際寫入量與異常中止損失。</td><td>五秒可少約 80% 定期交易，不等於減少同等磨耗。沒有證據前不犧牲四秒額外資料。</td></tr>
+<tr><td>指紋服務占 2.57% 算力，穩態 SoC 約 42°C</td><td>不改系統、不依賴指紋或實體快門。機身遠離熱源。首輪關錄音、關大量同步。看電池與 SoC 各自趨勢。</td><td>長時熱降頻、螢幕與觸控、USB 重插。待機無崩潰不代表採集無崩潰。</td></tr></table>
+<small>來源為本機 cellphone/docs 下的 android_phones_master_diagnosis_report.md 第 1、3.3、4 節和 xperia_x_diagnosis_and_tuning_report.md。手機報告僅供選機，未證明可讀這台 EL600。</small>
+<h2>02　採集端唯一，畫面可重建</h2>
+<section><h3>資料如何流動</h3>
+<p><b>實體線路</b>　EL600 → CH340 → Micro-USB OTG → Xperia X。裝置辨識 1A86:7523 只是第一關。取得權限後還要驗正常回覆，才顯示「正在讀溫」。</p>
+<p><b>原生候選的採集服務</b>　從可見畫面啟動，依 Android 版本使用前景服務與常駐通知。服務擁有唯一串列埠、場次與定時器。畫面重建或切換時重新訂閱，不重開埠。手機保持機旁畫面亮屏，息屏連續性另測。前景服務本身無法保證 CPU 持續運行。</p>
+<p><b>兩個輸入</b>　獨立 USB 工作執行緒送出樣本或錯誤；使用者按下事件鍵立即取單調時間與唯一操作 ID。兩者進入同一個有序寫入程序，按事件發生時間關聯。USB 等待不可阻塞按鍵。延遲到達的樣本不可倒改使用者操作。</p>
+<p><b>一個寫入端</b>　網頁驗本機交易儲存，原生驗內部 SQLite。事件立即排入交易，不能被取樣淹沒。溫度佇列初設 60 筆，另保留事件空間。持續積壓先停可選工作，溢位記區間。保存失敗常駐警告並顯示未存筆數，只有成功提交才顯示「已記」。</p>
+<p><b>畫面與匯出</b>　即時顯示最新樣本與保存狀態，短期環形緩衝算升溫率。曲線按畫面寬度保留每段高低點，烘焙時不重查整場。收場後從一致的資料庫快照衍生 CSV 和完整包，避開同時寫兩份主資料。</p></section>
+<h3>EL600 唯讀通訊契約</h3>
+<ul><li>19200 8N1，站號 1，FC03，只允許固定讀取 257 的封包 <code>01 03 01 01 00 01 D4 36</code>。無任意封包輸入，不開放寫入或遠端控制。Windows 閘道另作診斷，兩者不共用 USB。</li>
+<li>1 Hz 依單調時鐘（原生用 <code>elapsedRealtime()</code>） 的絕對期限排程。一次只允許一筆在途；起始逾時 400 ms，錯過就記漏排，禁止追補連發。累積分段回覆，驗站號、功能、長度、CRC。正常 7 bytes，例外 5 bytes。對照向量 <code>01 03 02 00 E0 B9 CC</code> 應得 22.4°C。</li>
+<li>第一筆失敗立即清空即時值與升溫率，保留上次有效值的時間標籤。逾時清殘包並等線路安靜，疑似遲到資料標疑義。拔除釋放埠，重插重查授權，拒絕時不連續彈窗。自動恢復只恢復讀溫，永不開始或結束一鍋。</li>
+<li>保存原始整數，顯示時除 10。窗長 30 秒，選配 15 秒。以連續區間內實際秒差計算 Δ°C × 60 ÷ Δ秒，缺口後重新累積。相同溫度照存，缺值留空。預熱、鍋間亦取樣，沒有第二通道或自動旋鈕讀值。</li></ul>
+<h2 id="record">03　四件事情各自獨立</h2>
+<table><tr><th>狀態</th><th>轉換方式</th><th>不受什麼影響</th></tr>
+<tr><td>連線</td><td>未接 → 待授權 → 驗證回覆 → 讀取中 ↔ 缺測</td><td>USB 故障不關閉場次或鎖住按鍵。</td></tr>
+<tr><td>鍋次</td><td>預熱 → 人工記入豆 → 烘焙 → 人工記下豆 → 鍋間。另按結束場次。</td><td>溫度和一爆不切鍋。漏標可手動補，保留估計來源。</td></tr>
+<tr><td>保存</td><td>待寫 → 已提交，失敗 → 未保存／救援</td><td>畫面觸覺回饋只表示收到操作。未提交資料可能因斷電消失。</td></tr>
+<tr><td>歸檔</td><td>本機 → 待傳 → 已傳待核 → 已驗證或衝突</td><td>網路中斷不影響本機。完成下載不能視為已歸檔。</td></tr></table>
+<h3>最小資料模型與不可破壞的規則</h3>
+<ol><li><b>場次、時間段、樣本</b>　sessionId 橫跨多鍋。每次無法證明同一次開機便新建 segmentId，記 UTC、時區與單調起點。樣本主鍵為段 ID 加序號，記預定時間、完成時間、原值或品質碼。重開顯示最後確定提交位置；未知段保留未知，不用手機時鐘拼接完整曲線。</li>
+<li><b>計畫、袋號、鍋次</b>　草稿不扣帳。接收後按 lotId 重算實存與預留。袋號跟隨實體袋，換序不改號。batchId 在入豆記錄前產生，允許沒有豆單。關鍵操作長按確認，一般標記單擊可撤銷。現場按鍵包括「記下已入豆」、可選「記下一爆」、「記下已下豆」。</li>
+<li><b>事件、分錄、待傳工作</b>　入豆事件、鍋態、釋放預留、確認用量與待傳任務在同一交易，operationId 唯一，另限制同場最多一鍋進行中。重量不明轉為待核銷，已預留量轉為待核銷占用，避免誤釋放。補重時才轉正式用量。實際超用也允許記事，帳本顯示差異。下豆不再扣量；中止已消耗，誤按才補反向分錄。</li>
+<li><b>修正與重演</b>　保存原事件、修正事件、被修正 ID、發生及登錄時間。更換已入豆批號須同一交易沖回舊批並扣新批。事件只追加，可重算庫存及曲線。意外中止後若操作 ID 已存在，重送回傳舊結果；若未提交請人核對，不猜測動作。</li></ol>
+<h3>跨設備與長期保存</h3>
+<p>手機是進行中場次的唯一寫入者。電腦或 NAS 只提供其中一份豆單主檔的唯讀快照，開場後凍結版本。版本檔自動排傳，手動交接供救援。每場包含版本清單、批次快照、原始樣本、事件、庫存分錄與品質摘要，逐檔 SHA-256；錄音另附。歷史手記保留來源格式，未確認配對前不扣庫存。</p>
+<p>NAS 以場次 ID 和版本分目錄，先寫暫存，讀回驗摘要，再發布完成清單。同版同摘要跳過，異摘要保留雙方，不讓兩機共開同一個 SQLite 檔。另做異地版本備份。每季用空機還原，核對事件數、缺口、鍋次與餘額。換機盡量在鍋間；若原機故障，備機救援場次標明原袋號，人工核銷。</p>
+<h2 id="test">04　每一階段要拿到什麼證據？</h2>
+<table><tr><th>順序</th><th>測試與通過條件</th><th>未通過時</th></tr>
+<tr><td>0 · 通訊</td><td>只做最小採集器。冷啟、先插線再開、先開再插、拒絕後重授權。10 分鐘 600 筆，抽查面板低溫與升溫讀值，保存錯碼。</td><td>逐層查 OTG 供電、枚舉、授權、CH340 初始化、分段封包。用 Windows 已知可讀路徑交叉確認。</td></tr>
+<tr><td>1 · 續航與穩定</td><td>滿電、固定亮度、亮屏 OTG、無外部充電，正常三小時。10,800 個槽位，至少 10,790 有效，剩電 ≥30%。另設暫定連續失敗上限 2 秒，避免平均掩蓋長缺口。每次重開機後各跑，至少兩輪。</td><td>查熱、螢幕耗電、背景服務、USB 與寫入延遲。先簡化負載；仍未通過再測 Pixel 3 或保留電腦採集。</td></tr>
+<tr><td>2 · 故障演練</td><td>另跑拔插、鎖屏、改時、殺程序、儲存不足、重複操作、NAS 中斷。每個缺口必須可見，事件不重複。按鍵回饋 p95 ≤100 ms，提交 p95 ≤1 秒。無預期停機卻缺資料即追查。</td><td>不以正常段比例掩蓋故障。分開記重連耗時與重新授權等待；確認有救援匯出。</td></tr>
+<tr><td>3 · 實烘</td><td>先一鍋再多鍋，核對袋號、實秤、漏標、改重、誤按、下豆後換鍋與還原。另測一場 8–10 鍋。已提交事件、庫存與還原結果須一致。</td><td>保留手記備援。豆單、自動同步、分析及錄音按需逐項加入，每加一項重跑長測。</td></tr></table>
+<section id="check"><h2 style="margin-top:0">離線驗收 · 讀取採集器 CSV</h2>
+<p>只檢查無刻意中斷的基準測試。這不是 USB 採集器。既有 Windows watch 檔缺少單調時間、錯誤與電量欄，無法當手機驗收證據。</p>
+<div class="row"><select id="mode" aria-label="測試長度"><option value="10800">3 小時基準</option><option value="600">10 分鐘通訊初測</option></select><input type="file" accept=".csv,text/csv" id="csv" aria-label="採集器 CSV"></div>
+<div class="row"><button id="sample">試看合成故障資料</button><button id="good">試看合成正常資料</button></div>
+<div role="status" id="result">尚無 Xperia X 實測檔。選檔只在本機計算。</div>
+<details><summary>採集器輸出格式與判讀</summary>
+<p>UTF-8、固定表頭、純數字或狀態碼、逗號分隔、無引號。每個預定秒數一列。單次測試相同開機時間軸，結束時額外寫一列 end，核對測試確實跑滿。錯誤列 raw257 必須留空。電量為最近有效整數百分比，powered 表示外部電源，0 或 1。</p>
+<code>seq,elapsed_ms,status,raw257,battery_pct,powered</code><br>
+<code>0,24,ok,224,100,0</code><br><code>1,1400,timeout,,100,0</code><br><code>2,2021,ok,225,100,0</code><br>…<br><code>10800,10800010,end,,41,0</code>
+<p>seq 從 0 起；elapsed_ms 是相對測試起點的完成時間。支援 ok、timeout、crc、exception、disconnect、missed、invalid、suspect、end。每秒截止前完成且通過採集器驗證才算有效，延遲包含排程與通訊。漏列不縮分母，缺首尾、重複、倒序與欄位錯誤不得通過。電量及充電條件只用於三小時檢查。工具不能核實實體手機、面板、實際亮度或原始封包。</p></details></section>
+<footer>技術依據　<a href="https://developer.android.com/develop/connectivity/usb/host">USB Host</a> · <a href="https://developer.android.com/develop/background-work/services/fgs/service-types">前景服務</a> · <a href="https://developer.android.com/reference/android/os/SystemClock">單調時間</a> · <a href="https://www.sqlite.org/pragma.html#pragma_synchronous">SQLite 同步模式</a> · <a href="el600-diagnostics/EL600-檢測報告.html">機器實測</a></footer>
+<script>
+const header='seq,elapsed_ms,status,raw257,battery_pct,powered';
+function check(csv,n){
+ const lines=csv.replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
+ if(lines.shift()!==header)throw Error('需要 Xperia X 採集器表頭，詳見輸出格式。');
+ const reasons={},delays=[];
+ let prev=-1,last=-1,end=false,startPct,endPct,plug=false,valid=0,run=0,worst=0,missing=0;
+ const fail=(reason,count=1)=>{
+  reasons[reason]=(reasons[reason]||0)+count;
+  run+=count;worst=Math.max(worst,run)
+ };
+ for(const [index,line] of lines.entries()){
+  const m=line.match(/^(\d+),(\d+),(ok|timeout|crc|exception|disconnect|missed|invalid|suspect|end),(\d*),(\d+),([01])$/);
+  const bad=()=>{throw Error('第 '+(index+2)+' 行格式、時間或序號錯誤')};
+  if(!m)bad();
+  const [,seq,ms,status,raw,battery,power]=m;
+  const i=Number(seq),t=Number(ms),pct=Number(battery),lag=t-i*1000;
+  if(i<=prev||i>n||t<last||!Number.isSafeInteger(t)||lag<0||pct>100||
+    (i===n)!==(status==='end')||(status==='ok')!==(raw!=='')||Number(raw)>65535)bad();
+  if(i===0)startPct=pct;
+  if(power==='1')plug=true;
+  const gap=i-prev-1;
+  if(gap){missing+=gap;fail('漏列',gap)}
+  prev=i;last=t;
+  if(status==='end'){end=true;endPct=pct;continue}
+  if(status!=='ok')fail(status);
+  else if(lag>=1000)fail('逾期');
+  else{valid++;run=0;delays.push(lag)}
+ }
+ if(!end||startPct===undefined)throw Error('缺首筆或 end 結束列，不能證明已完成測試。');
+ delays.sort((a,b)=>a-b);
+ const p95=delays[Math.ceil(valid*.95)-1]??null;
+ const pass=!missing&&valid>=Math.ceil(n*.999)&&worst<=2&&(n===600||startPct===100&&!plug&&endPct>=30);
+ return {pass,valid,worst,p95,startPct,endPct,plug,reasons}
+}
+function demo(n,fault){
+ const rows=[header];
+ for(let i=0;i<n;i++){
+  const bad=fault&&i>=200&&i<204;
+  rows.push([i,i*1000+(bad?400:25),bad?'timeout':'ok',bad?'':224,100-Math.floor(i/n*55),0].join(','))
+ }
+ rows.push([n,n*1000,'end','',45,0].join(','));
+ return rows.join('\n')
+}
+const $=id=>document.getElementById(id);
+let version=0;
+function show(data,label){
+ const n=Number($('mode').value);
+ const r=check(data,n);
+ $('result').textContent=[label+'　·　'+(r.pass?'符合此檔指標':'尚未符合指標'),
+ '有效 '+r.valid+' / '+n+'（'+(100*r.valid/n).toFixed(3)+'%） · 最長連續缺測 '+r.worst+' 秒',
+ '有效點完成延遲 p95 '+(r.p95===null?'無資料':r.p95+' ms')+' · 電量 '+r.startPct+'% → '+r.endPct+'%'+(r.plug?' · 有外部供電':''),
+ Object.entries(r.reasons).map(([k,v])=>k+' × '+v).join('　')||'無缺測',
+ '仍需核對設備、實際工況、按鍵與還原測試。'].join('\n')
+}
+$('csv').onchange=async e=>{
+ const f=e.target.files[0],id=++version;if(!f)return;
+ try{
+  if(f.size>3000000)throw Error('檔案超過 3 MB，請僅選取一輪測試。');
+  const data=await f.text();if(id===version)show(data,f.name)
+ }catch(err){if(id===version)$('result').textContent='無法驗收 · '+err.message}
+};
+$('mode').onchange=()=>{version++;$('csv').value='';$('result').textContent='請依測試長度重新選檔。'};
+for(const button of ['sample','good'])$(button).onclick=()=>{
+ version++;$('csv').value='';show(demo(Number($('mode').value),button==='sample'),'合成示例，非手機實測')
+};
+</script></body></html>

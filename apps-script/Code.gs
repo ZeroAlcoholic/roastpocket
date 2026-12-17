@@ -1,0 +1,285 @@
+/**
+ * EL600 Personal Google Drive & Sheets Bridge (Google Apps Script)
+ *
+ * Scope locked strictly to:
+ *   1. Read-only bean list from your existing spreadsheet ("最新豆" tab)
+ *   2. Append-only session folders inside ONE Drive folder (FOLDER_ID/sessions/)
+ *   3. Append-only batch summary rows in ONE sheet tab ("RoastLog")
+ *
+ * Required Script Properties (Project Settings -> Script Properties):
+ *   SECRET    : 32+ char random secret (rotate here in 10s if old phone is lost)
+ *   FOLDER_ID : Google Drive folder ID for EL600/
+ *   SHEET_ID  : Google Spreadsheet ID containing "最新豆"
+ * Optional Script Properties:
+ *   BEAN_TAB  : Defaults to "最新豆"
+ *   LOG_TAB   : Defaults to "RoastLog"
+ */
+
+var MAX_SKEW_MS = 10 * 60 * 1000; // +-10 minutes replay window
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonOut({ ok: false, error: '空白請求內容' });
+    }
+    var req = JSON.parse(e.postData.contents);
+    var cfg = getConfig_();
+    verifyAuth_(req, cfg.secret);
+
+    var action = String(req.action || '');
+    var payload = req.payload || {};
+
+    if (action === 'ping') {
+      return jsonOut(handlePing_(cfg));
+    }
+    if (action === 'test_write') {
+      return jsonOut(handleTestWrite_(cfg));
+    }
+    if (action === 'catalog') {
+      return jsonOut(handleCatalog_(cfg));
+    }
+    if (action === 'upload') {
+      return jsonOut(handleUpload_(cfg, payload, req.payload_sha256));
+    }
+    return jsonOut({ ok: false, error: '不支援的操作: ' + action });
+  } catch (err) {
+    return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+function getConfig_() {
+  var props = PropertiesService.getScriptProperties();
+  var secret = (props.getProperty('SECRET') || '').trim();
+  var folderId = (props.getProperty('FOLDER_ID') || '').trim();
+  var sheetId = (props.getProperty('SHEET_ID') || '').trim();
+  if (!secret || !folderId || !sheetId) {
+    throw new Error('請先於指令碼屬性設定 SECRET、FOLDER_ID、SHEET_ID');
+  }
+  return {
+    secret: secret,
+    folderId: folderId,
+    sheetId: sheetId,
+    beanTab: (props.getProperty('BEAN_TAB') || '最新豆').trim(),
+    logTab: (props.getProperty('LOG_TAB') || 'RoastLog').trim()
+  };
+}
+
+function verifyAuth_(req, secret) {
+  var ts = Number(req.ts);
+  if (!ts || Math.abs(Date.now() - ts) > MAX_SKEW_MS) {
+    throw new Error('請求時間戳逾時，請確認手機時間');
+  }
+  var payloadJson = JSON.stringify(req.payload || {});
+  var actualSha = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, payloadJson, Utilities.Charset.UTF_8));
+  if (actualSha !== String(req.payload_sha256 || '')) {
+    throw new Error('內容摘要不符');
+  }
+  var msg = String(req.action || '') + ':' + ts + ':' + actualSha;
+  var expectedSig = bytesToHex_(Utilities.computeHmacSha256Signature(msg, secret, Utilities.Charset.UTF_8));
+  if (!safeEqual_(expectedSig, String(req.sig || ''))) {
+    throw new Error('金鑰驗證失敗');
+  }
+}
+
+function handlePing_(cfg) {
+  var folder = DriveApp.getFolderById(cfg.folderId);
+  var ss = SpreadsheetApp.openById(cfg.sheetId);
+  var beans = readBeans_(ss, cfg.beanTab);
+  return {
+    ok: true,
+    folder_name: folder.getName(),
+    sheet_name: ss.getName(),
+    bean_tab: cfg.beanTab,
+    bean_count: beans.length,
+    server_utc: new Date().toISOString()
+  };
+}
+
+function handleTestWrite_(cfg) {
+  var folder = DriveApp.getFolderById(cfg.folderId);
+  var stamp = new Date().toISOString();
+  var content = JSON.stringify({ el600_self_test: true, utc: stamp }) + '\n';
+  var expectedSha = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, content, Utilities.Charset.UTF_8));
+  var file = folder.createFile('_el600_connection_test.json', content, MimeType.PLAIN_TEXT);
+  var readBack = file.getBlob().getDataAsString('UTF-8');
+  var actualSha = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, readBack, Utilities.Charset.UTF_8));
+  file.setTrashed(true);
+  if (actualSha !== expectedSha) {
+    throw new Error('寫入回讀摘要不符');
+  }
+  return {
+    ok: true,
+    folder_name: folder.getName(),
+    verified_sha256: actualSha,
+    cleaned: true
+  };
+}
+
+function handleCatalog_(cfg) {
+  var ss = SpreadsheetApp.openById(cfg.sheetId);
+  var beans = readBeans_(ss, cfg.beanTab);
+  return {
+    ok: true,
+    updated_utc: Date.now(),
+    beans: beans
+  };
+}
+
+function handleUpload_(cfg, payload, payloadSha) {
+  var sessionId = String(payload.session_id || '').replace(/[^A-Za-z0-9_\-]/g, '');
+  if (!sessionId) throw new Error('缺少有效的 session_id');
+  var files = payload.files || {};
+  var summaryRows = payload.summary_rows || [];
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var rootFolder = DriveApp.getFolderById(cfg.folderId);
+    var sessionsFolder = getOrCreateSubfolder_(rootFolder, 'sessions');
+    var sessionFolder = getOrCreateSubfolder_(sessionsFolder, sessionId);
+
+    // Idempotent check: if _receipt.txt matches payloadSha, skip duplicate writes & sheet rows.
+    var existingReceipt = findFileByName_(sessionFolder, '_receipt.txt');
+    if (existingReceipt) {
+      var prevSha = existingReceipt.getBlob().getDataAsString('UTF-8').trim();
+      if (prevSha === payloadSha) {
+        return {
+          ok: true,
+          dedup: true,
+          session_id: sessionId,
+          folder_url: sessionFolder.getUrl()
+        };
+      }
+      // Different revision for same sessionId -> save into versioned subfolder to avoid overwriting.
+      sessionFolder = getOrCreateSubfolder_(sessionFolder, 'rev-' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMdd-HHmmss'));
+    }
+
+    var written = [];
+    for (var name in files) {
+      if (!Object.prototype.hasOwnProperty.call(files, name)) continue;
+      if (!/^[A-Za-z0-9_.\-]+$/.test(name)) continue;
+      sessionFolder.createFile(name, String(files[name]), MimeType.PLAIN_TEXT);
+      written.push(name);
+    }
+    sessionFolder.createFile('_receipt.txt', payloadSha + '\n', MimeType.PLAIN_TEXT);
+
+    // Append batch summary rows to RoastLog tab.
+    if (summaryRows.length > 0) {
+      var ss = SpreadsheetApp.openById(cfg.sheetId);
+      var logSheet = ensureLogSheet_(ss, cfg.logTab);
+      var folderUrl = sessionFolder.getUrl();
+      for (var i = 0; i < summaryRows.length; i++) {
+        var r = summaryRows[i];
+        logSheet.appendRow([
+          r.session_id || sessionId,
+          r.batch || '',
+          r.roast_date || '',
+          r.bean_id || '',
+          r.bean_name || '',
+          r.in_g !== undefined ? r.in_g : '',
+          '', // out_g (fill post-roast in Sheets)
+          '', // loss_pct (formula in Sheets)
+          r.charge_c !== undefined ? r.charge_c : '',
+          r.crack_s !== undefined ? r.crack_s : '',
+          r.drop_s !== undefined ? r.drop_s : '',
+          r.drop_c !== undefined ? r.drop_c : '',
+          r.dtr_pct !== undefined ? r.dtr_pct : '',
+          '', // cup_score (fill after resting)
+          '', // notes
+          folderUrl
+        ]);
+      }
+    }
+
+    return {
+      ok: true,
+      dedup: false,
+      session_id: sessionId,
+      written_files: written,
+      rows_appended: summaryRows.length,
+      folder_url: sessionFolder.getUrl()
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readBeans_(ss, tabName) {
+  var sheet = ss.getSheetByName(tabName) || ss.getSheets()[0];
+  if (!sheet) return [];
+  var values = sheet.getDataRange().getValues();
+  if (values.length < 2) return [];
+  var headers = values[0].map(function (h) { return String(h || '').trim(); });
+  var idCol = findCol_(headers, ['豆款ID', '編號', 'ID', 'id', '批號', 'bean_id']);
+  var nameCol = findCol_(headers, ['品名', '豆名', '豆款', '名稱', 'name', '豆子']);
+  var remCol = findCol_(headers, ['剩餘', '餘量', '克數', '庫存', '重量', 'remain']);
+  if (nameCol < 0) nameCol = 0;
+
+  var list = [];
+  for (var r = 1; r < values.length; r++) {
+    var row = values[r];
+    var name = String(row[nameCol] || '').trim();
+    if (!name) continue;
+    var id = idCol >= 0 ? String(row[idCol] || '').trim() : ('ROW-' + (r + 1));
+    var rem = remCol >= 0 ? row[remCol] : '';
+    list.push({ id: id || ('ROW-' + (r + 1)), name: name, remain: rem });
+  }
+  return list;
+}
+
+function ensureLogSheet_(ss, tabName) {
+  var sheet = ss.getSheetByName(tabName);
+  if (!sheet) {
+    sheet = ss.insertSheet(tabName);
+    sheet.appendRow([
+      'session_id', 'batch', 'roast_date', 'bean_id', 'bean_name',
+      'in_g', 'out_g', 'loss_pct', 'charge_c', 'crack_s',
+      'drop_s', 'drop_c', 'dtr_pct', 'cup_score', 'notes', 'drive_folder_url'
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function findCol_(headers, keywords) {
+  for (var k = 0; k < keywords.length; k++) {
+    for (var i = 0; i < headers.length; i++) {
+      if (headers[i].toLowerCase().indexOf(keywords[k].toLowerCase()) !== -1) return i;
+    }
+  }
+  return -1;
+}
+
+function getOrCreateSubfolder_(parent, name) {
+  var it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function findFileByName_(folder, name) {
+  var it = folder.getFilesByName(name);
+  return it.hasNext() ? it.next() : null;
+}
+
+function bytesToHex_(bytes) {
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i] < 0 ? bytes[i] + 256 : bytes[i];
+    hex += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return hex;
+}
+
+function safeEqual_(a, b) {
+  if (a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function jsonOut(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}

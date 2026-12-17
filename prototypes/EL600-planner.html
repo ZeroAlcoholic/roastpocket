@@ -1,0 +1,258 @@
+﻿<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EL600 · 豆庫與排鍋</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#193831;font:16px/1.65 system-ui,"Microsoft JhengHei",sans-serif;word-break:break-word}main{max-width:1160px;margin:auto;padding:0 4% 70px}header,.row,nav,.tools,.qty{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,.row{justify-content:space-between}header{padding:20px 0;border-bottom:1px solid #c9d5ca}a{color:#11674f}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:.02em}h2{font-size:21px}h3{font-size:17px}small,.muted{color:#51675e;font-size:14px}button,input,select,.file{font:inherit;color:inherit;background:white;min-height:48px;border:1px solid #c3d1c6;border-radius:10px;padding:8px 13px;max-width:100%}button,.file,select{cursor:pointer}button:hover,.file:hover{border-color:#117456;background:#e8f6ed}button:disabled{opacity:.45;cursor:default}button.primary,nav button[aria-pressed=true]{background:#14563f;color:white;border-color:#14563f}button.primary:hover{background:#0c4531}button:focus-visible,input:focus,select:focus{outline:3px solid #c99040}nav button{background:none;border-color:transparent}#hero{margin:23px 0 18px}.panel,article{background:#fffefa;border:1px solid #d8dfd5;border-radius:16px;padding:18px}#workspace{display:grid;grid-template-columns:1.2fr 1fr;gap:20px;align-items:start}aside{background:#e7eee5;border-radius:18px;padding:16px}.tools{margin:12px 0}.tools input{flex:1;min-width:130px;width:100%}article{margin-top:10px}article .row+.row,.qty{margin-top:10px}.qty input{width:94px;font-weight:bold;font-variant-numeric:tabular-nums}.qty button{flex:1;white-space:nowrap}.tag{font:600 14px monospace;color:#355c4e;background:#e9efe6;padding:5px 7px;border-radius:6px}.warn{color:#90420e}.num{font-weight:bold;font-variant-numeric:tabular-nums}.bar{background:#d7e7dd;height:6px;border-radius:4px;margin:9px 0;overflow:hidden}.bar div{background:#c38947;height:100%}.note{padding:12px 16px;border-left:4px solid #c58b47;background:#fff3d9;margin:14px 0}#notice{position:sticky;top:6px;z-index:2;background:#153f35;color:white;border-radius:10px;padding:10px 14px;box-shadow:0 4px 15px #10261e22}#notice:empty{display:none}.compact button{min-width:48px;padding:6px 10px}.steps{margin:16px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.steps article{margin:0}.steps b{color:#156645}.guide{max-width:880px;margin:auto}.guide h2{margin:26px 0 8px}.guide p,.guide li{margin-bottom:10px}.guide code{font-size:.92em}footer{margin-top:28px;padding-top:16px;border-top:1px solid #c9d5ca}#queue article:first-child{border-top:4px solid #247051}#jump{display:none}[hidden]{display:none!important}@media(max-width:800px){#workspace,.steps{grid-template-columns:1fr}main{padding:0 14px 90px}aside,article{padding:13px}aside{min-height:80vh}header{padding:12px 0}#jump{display:flex;position:fixed;bottom:10px;left:4%;width:92%;justify-content:space-between;background:#153f35;color:white;box-shadow:0 5px 18px #0002;z-index:4}nav{gap:0}nav button{padding:8px 10px}.qty{gap:6px}.qty button{padding:6px 9px}.tools select{width:100%}}
+</style></head><body><main>
+<header><b>◒　EL600　/　烘焙工作台</b><nav><a href="EL600-handlog.html">手動記一鍋 ↗</a><button id="planTab" aria-pressed="true">選豆排鍋</button><button id="guideTab" aria-pressed="false">部署與資料設計</button></nav></header>
+<div id="planner">
+<div class="row" id="hero"><div><h1>今天烘什麼？</h1><p class="muted">示範豆單 · 僅試算。人手操作入豆及下豆，請到「手動記一鍋」保留紀錄。</p></div><small id="save"></small></div>
+<div id="notice" role="status"></div>
+<div id="workspace"><section id="catalog">
+<div class="row"><h2>挑選生豆</h2><button id="resetFilter">清除篩選</button></div>
+<div class="tools"><input type="search" id="search" placeholder="品名、批號、處理法、風味" aria-label="搜尋生豆"><select id="sort" aria-label="挑豆方式"><option value="old">先用早買的</option><option value="finish">一鍋能用完</option><option value="repeat">有歷史紀錄</option><option value="all">全部，含不足量</option></select></div>
+<div class="row"><small id="count"></small><label>每鍋預設 <select id="default"><option>200</option><option>250</option><option selected>300</option><option>350</option><option>400</option><option>500</option><option>600</option></select> g</label></div>
+<div id="lots"></div></section>
+<aside id="schedule"><div class="row"><h2>今日鍋次</h2><button id="undo" disabled>復原上一步</button></div>
+<p id="summary"></p><small>換序不改袋號。輸入多袋克數後可一次套用。</small><div id="dirty" class="warn" role="status"></div>
+<div id="queue"></div><div id="done"></div>
+<div class="tools"><button id="export">匯出草稿</button><button id="import">載入草稿</button><input id="file" type="file" accept=".json" hidden><button id="clear">重置示範</button></div>
+<small>草稿可在另一台裝置開啟本頁後載入。只含待排鍋次，限這份示範豆單。改重可逐袋輸入，按「套用重量」或進行下一步會一起驗算。離開前請確認已暫存。載入會取代待排清單，已入豆紀錄留在原機。</small></aside></div>
+<button id="jump"><span>查看排鍋 ↓</span><b id="mobileSummary"></b></button>
+</div>
+<section class="guide" id="guide" hidden>
+<div id="heroGuide"><h1>一支手機負責現場，一份帳記用量</h1><p>設計建議 · 假設 NAS 只能分享檔案，電腦不常開。可用上方「選豆排鍋」試排，範例資料與正式帳本分離。</p></div>
+<div class="steps"><article><b>桌前 · 電腦可選</b><h3>挑豆與備料</h3>大螢幕比較批次、參考鍋和庫存，送出帶版本的排程草稿。手機也能獨立完成。</article><article><b>機旁 · 主手機</b><h3>執行與記帳</h3>本機讀 USB、畫圖、記下手動事件、修正庫存。斷網仍能完成全場。</article><article><b>區網 · NAS</b><h3>歸檔與交接</h3>存帶校驗碼的版本、唯讀快照、待接收草稿與錄音。電腦按需跑分析。</article></div>
+<h2>01　部署決策與升級條件</h2>
+<p><b><a href="EL600-spec-v1.1.html">候選平台與驗收</a></b>　先測純網頁，必要時改測原生服務。本機交易儲存先行。烘焙服務獨占 USB，背景執行緒順序寫入，畫面讀本機資料。每秒算 BT、15／30 秒升溫率與取樣狀態。選配錄音預設關閉，啟用後分段寫檔，錄音失敗不拖住取樣。烘焙中暫停大量上傳、建索引及歷史重算。</p>
+<p><b>電腦不必開機。</b>挑豆、搜尋、預留和排鍋都可在手機完成。桌面規劃器讀 NAS 最新已發布快照，輸出草稿至收件匣。沒有桌面程式時可傳檔。Artisan、聲音頻譜、模型訓練及全歷史比較留給電腦按需執行，手機只帶選中的參考曲線。沒有 Internet 也可開場。</p>
+<p><b>NAS 只有檔案分享時。</b>使用 NAS 支援的區網傳輸方式，先查共享協定和可用提供者，無法直寫時另驗自動橋接，實機確認驗證與權限。每機獨立帳號，限制在專案目錄。原生候選的手機憑證放 Android Keystore 保護的儲存區，不放進草稿。不將資料庫直接放網路磁碟，不對外開 Modbus 或檔案分享埠。</p>
+<p><b>何時值得伺服器化？</b>多人同時預留、兩支手機都須正式接鍋，或希望不用電腦就能自動拉取私人試算表時，再於具容器能力的 NAS 或常開小主機部署區網 API。用資料庫交易檢查版本及預留量，桌面網頁與手機共用 API。手機仍保存執行副本，斷網只動用已分配的批次額度。NAS 故障時停接新共享額度，已接場次繼續。</p>
+<h2>02　把豆種、購入批次、實體袋分開</h2>
+<p><b>豆款 beanId</b> 管名稱、產地、處理法、風味。<b>購入批次 lotId</b> 管豆款、採購日、供應商、來源列編號、期初量和存放位置。同名再買另建一批。<b>備料袋 bagId</b> 連結一筆待烘鍋次，袋標印場次短碼、袋號、批號、克數；順序另存。多袋同批共用批次餘額。若混豆，一鍋多筆配方用量逐批核算。</p>
+<p><b>首次匯入。</b>先映射欄位、單位與日期，顯示差異預覽。若原表只有剩餘量，以盤點日餘額建期初，舊鍋只供分析；若用原購入量起帳，必須有完整歷史耗用。二者擇一。重量內部用整數毫克，畫面按秤精度顯示。空白、重複 ID、負值、單位不明先隔離，整批驗證通過再切換快照。刪列只封存，改名保留舊鍋快照。</p>
+<p><b>持續更新。</b>建議 NAS CSV，另經授權才可改用「最新豆」負責豆款與採購。新增採購以穩定的來源批號入帳一次。已入帳重量變動顯示差額並請人確認，避免覆寫現存。私人 Sheets 由可信電腦 讀取後只發布必要欄位，無服務時用版本化 CSV。僅存唯讀授權，避免公開連結；舊手機不持有 Google 帳號授權。</p>
+<div class="note"><b>實存</b> = 期初 + 後續到貨 ± 盤點修正 − 已確認入豆 − 其他耗損。<br><b>可排</b> = 實存 − 已接受但未入豆的預留。草稿未接收前只試算。<br>例如 900 g 排兩鍋各 300 g，可排 300 g。第一鍋實秤 290 g 入豆後，實存 610 g，預留 300 g，可排 310 g。取消第二鍋後可排 610 g。</div>
+<h2>03　從選豆到鍋間交接</h2>
+<ol>
+<li><b>開場看可靠度。</b>顯示豆單更新時間、帳本版本、上次成功歸檔和未傳鍋數。無網路沿用快照。首次無豆單仍可用「臨時豆」記錄，待配對前不猜批號或自動扣其他批次。</li>
+<li><b>依目的挑豆。</b>常用捷徑為重烘上次、清尾豆、先進先出。搜尋批號、產區、處理法、風味、位置。優先顯示同批、近似重量、同設備的完整參考鍋，缺口或未杯測需標明。顯示推薦理由，保留手選。建議量造成不足一鍋尾料時，提供均分或一次用完，不自動改克數。</li>
+<li><b>排程交付。</b>可複製、改重、移位、移除、復原。檢查整場各批次總量、袋號唯一與每鍋範圍。手機接受時對最新帳本重新驗算，顯示衝突列及可改量。已接受的場次保留版本，晚到草稿只可另存或合併未開鍋部分。</li>
+<li><b>機旁只問當下。</b>備料畫面顯示本鍋、袋號、實秤量及下一袋。烘焙時優先顯示計時、溫度、升溫率、連線與保存狀態。入豆前可換袋、跳過或改重。入豆後鎖定批次，固定大按鍵記一爆與下豆，顏色搭配文字與震動。缺口仍可記事件。入豆後中止也已消耗生豆；誤按才用反向分錄沖銷。實際超用照實記錄並標記待盤點，提醒重排受影響鍋次。</li>
+<li><b>延後補登。</b>出豆重、杯測、瑕疵及照片集中到收場清單。未補項目不擋下一鍋。重烘沿用配方和參考，不複製事件、用量與舊袋號。</li>
+</ol>
+<h2>04　寫入、交接與復原</h2>
+<p><b>一次提交。</b>每個計畫有 planId、revision、baseStockVersion；每鍋有 batchId、bagId、順序、配方與快照。確認入豆用同一筆交易寫入事件、釋放預留、寫負用量、更新鍋態並加入待傳佇列。用 operationId 去重，並限制每鍋只能首次入豆一次。修正追加差額與原分錄 ID，保留操作者、理由、時間。</p>
+<p><b>兩機離線。</b>同時只指定一部正式記帳。正常換機先封存舊機帳本，傳完並在新機核對版本及未完場次，再轉移記帳權。共享資料夾無法保證兩部離線裝置互斥。故障換機採救援場次，記下原場次及袋號，回家比對前標為待核銷。舊機恢復後逐袋比對，禁止用最後修改時間自動覆蓋。</p>
+<p><b>檔案布局。</b> <code>catalog/版本</code> 存唯讀主檔快照；<code>plans/裝置/計畫/版本</code> 存草稿；<code>sessions/場次/鍋次/版本</code> 存曲線、事件及快照；<code>ledger/裝置/序號</code> 存增量；<code>audio/場次</code> 存錄音。每次發布清單記格式、來源、前版、檔案大小及 SHA-256，所有檔案驗完最後才發布清單。讀端驗完再切換，序號斷裂先補，版本相同摘要不同留待核對。</p>
+<p><b>備份容量。</b>3 小時 1 Hz 共 10,800 個取樣。48 kHz 單聲道 16-bit PCM 約 1.04 GB／場，50 場約 52 GB，未含照片與備份。開場前按預定時長估算，預留資料庫空間。先傳帳本與曲線，再傳音訊。NAS 之外另留一份版本備份，定期從空機還原核對鍋數、每批餘額及檔案摘要。驗證前不清除手機原檔。</p>
+<h2>05　上線前必測</h2>
+<p>同批兩鍋改重後取消一鍋、同名不同批、重複載入、過期草稿、插拔 USB、入豆交易中止後重開、NAS 傳到一半斷網、雙機誤接同袋、空機復原。每項都核對實存、預留、可排及事件清單。另以實際面板與秤確認示範使用的 200–600 g 範圍。</p>
+<p class="muted">設計依據　<a href="https://developer.android.com/training/data-storage/room">Room</a> · <a href="https://developer.android.com/topic/architecture/data-layer/offline-first">離線佇列</a> · <a href="https://www.sqlite.org/useovernet.html">SQLite 網路限制</a> · <a href="https://developers.google.com/workspace/sheets/api/scopes">Sheets 授權範圍</a> · <a href="https://developer.android.com/guide/topics/ui/accessibility/apps">Android 觸控設計</a></p>
+</section>
+<footer><a href="EL600-手機直連烘焙紀錄-規劃書.html">系統規劃書</a>　·　<a href="EL600-replay.html">升溫回放</a>　·　排鍋示範採 200–600 g，實機範圍待確認。</footer></main>
+<script>
+const lots=[
+ ['E01','衣索比亞・果丁丁','水洗 · 白花、檸檬','03/12','A1',900,300],
+ ['B02','巴西・黃波旁','日曬 · 堅果、可可','04/09','A2',480,400],
+ ['G03','瓜地馬拉・安提瓜','水洗 · 黑糖、柑橘','05/22','B1',730,0],
+ ['E04','衣索比亞・果丁丁','水洗 · 白花、檸檬','08/16','B2',1200,0],
+ ['C05','哥倫比亞・薇拉','蜜處理 · 紅莓、蜂蜜','09/30','C1',165,0]
+].map(([id,name,taste,date,bin,g,ref])=>({id,name,taste,date,bin,g,ref}));
+const lot=id=>lots.find(l=>l.id===id);
+const empty=()=>({queue:[],done:[],next:1});
+const sum=rows=>rows.reduce((s,r)=>s+r.g,0);
+function stock(state,id){
+ const used=sum(state.done.filter(r=>r.id===id));
+ const held=sum(state.queue.filter(r=>r.id===id));
+ return {real:lot(id).g-used,held,free:lot(id).g-used-held}
+}
+function validate(s){
+ if(!Array.isArray(s.queue)||!Array.isArray(s.done)||!Number.isSafeInteger(s.next)||s.next<1||s.next>1000000)throw Error('無效的排程版本');
+ const ids=new Set();
+ for(const r of [...s.queue,...s.done]){
+  if(!r||!lot(r.id)||!Number.isInteger(r.g)||r.g<200||r.g>600)throw Error('請選有效批次，每鍋輸入 200–600 整數克');
+  if(!Number.isInteger(r.bag)||r.bag<1||r.bag>=s.next||ids.has(r.bag))throw Error('袋號重複或格式錯誤');
+  ids.add(r.bag)
+ }
+ for(const l of lots){
+  const {free}=stock(s,l.id);
+  if(free<0)throw Error(l.id+' 短少 '+(-free)+' g，請改重或換批次')
+ }
+ return s
+}
+function change(s,op,i,g){
+ const copy=JSON.parse(JSON.stringify(s)),q=copy.queue,r=q[i];
+ switch(op){
+  case 'add': q.push({id:i,g,bag:copy.next++});break;
+  case 'copy': q.splice(i+1,0,{id:r.id,g:r.g,bag:copy.next++});break;
+  case 'remove':q.splice(i,1);break;
+  case 'up':case 'down':{
+   const j=i+(op==='up'?-1:1);
+   if(!q[j])throw Error('已到邊界');
+   [q[i],q[j]]=[q[j],q[i]];break
+  }
+  case 'edit':r.g=g;break;
+  case 'charge':
+   if(i!==0)throw Error('請先移到第一鍋');
+   copy.done.push({...q.shift(),g});break;
+  default:throw Error('操作無效')
+ }
+ return validate(copy)
+}
+function draft(s){return {format:'EL600-demo-1',queue:s.queue.map(({id,g,bag})=>({id,g,bag}))}}
+function receive(s,d){
+ if(d.format!=='EL600-demo-1'||!Array.isArray(d.queue)||d.queue.length>20)throw Error('請選本頁匯出的示範草稿');
+ const queue=d.queue.map(({id,g,bag})=>({id,g,bag}));
+ return validate({queue,done:s.done,next:Math.max(s.next,...queue.map(r=>r.bag+1))})
+}
+const $=id=>document.getElementById(id), key='el600-demo-v1';
+let state=empty(),prev=null,timer,canSave=true,savedRaw=null;
+function say(message){
+ clearTimeout(timer);$('notice').textContent=message;
+ timer=setTimeout(()=>$('notice').textContent='',5500)
+}
+try{
+ const raw=savedRaw=localStorage.getItem(key);
+ if(raw) state=validate(JSON.parse(raw));
+ $('save').textContent=raw?'已恢復這個瀏覽器的示範':'尚未排鍋'
+}catch{canSave=false;$('save').textContent='僅本次有效，請匯出草稿'}
+function edited(){
+ return {...state,queue:state.queue.map((r,i)=>({...r,g:Number($('w'+i).value)}))}
+}
+function pendingWeights(){
+ return state.queue.some((r,i)=>Number($('w'+i).value)!==r.g)
+}
+function commit(next,msg,replace=false){
+ if(replace && pendingWeights() && !confirm('取代排程將放棄未套用的重量，確定繼續？'))return false;
+ try{
+  if(!canSave)throw Error();
+  if(localStorage.getItem(key)!==savedRaw){
+   $('save').textContent='另一頁已修改，請先匯出本頁草稿，再重新載入';
+   say('未覆寫其他頁面的排程');return false
+  }
+  const raw=JSON.stringify(next);
+  localStorage.setItem(key,raw);savedRaw=raw;
+  $('save').textContent='已暫存於這個瀏覽器'
+ }catch{canSave=false;$('save').textContent='僅本次有效，請匯出草稿'}
+ prev=state;state=next;
+ render();say(msg);return true
+}
+$('queue').oninput=()=>{
+ try{
+  const next=validate(edited());
+  $('dirty').textContent=pendingWeights()?'未套用 · 待烘合計 '+sum(next.queue)+' g，下一步會一併套用':''
+ }catch(err){$('dirty').textContent=err.message+' · 原排程仍保留'}
+};
+window.onbeforeunload=e=>{
+ if(pendingWeights()||(!canSave&&(state.queue.length||state.done.length))){e.preventDefault();e.returnValue=''}
+};
+function catalog(){
+ const query=$('search').value.trim().toLowerCase().split(/\s+/),mode=$('sort').value;
+ const shown=lots.filter(l=>{
+  const {free}=stock(state,l.id);
+  return query.every(q=>[l.id,l.name,l.taste,l.bin].join(' ').toLowerCase().includes(q)) &&
+   (mode==='all'||free>=200&&(mode!=='finish'||free<=600)&&(mode!=='repeat'||l.ref))
+ });
+ $('count').textContent=shown.length+' / '+lots.length+' 批';
+ $('lots').innerHTML=shown.map(l=>{
+  const {real,held,free}=stock(state,l.id);
+  const g=mode==='finish'?free:Math.min(free,mode==='repeat'?l.ref:Number($('default').value));
+  return `<article><div class="row"><h3>${l.name}</h3><span class="tag">${l.id} · 架 ${l.bin}</span></div>
+  <small>${l.date} 購入 · ${l.taste} · ${l.ref?'上次 '+l.ref+' g':'初烘'}</small>
+  <div class="row"><span class="muted">實存 ${real} g · 已排 ${held} g</span><b>可排 ${free} g</b></div>
+  <div class="bar"><div style="width:${held/(real||1)*100}%"></div></div>
+  ${free<200?'<span class="warn">不足一鍋，保留尾豆</span>':`<div class="qty"><input aria-label="${l.id} 入豆克數" type="number" inputmode="numeric" id="g${l.id}" value="${g}" min="200" max="${Math.min(600,free)}">g
+  <button data-fill="${l.id}">${free<=600?'用完':'均分 '+Math.ceil(free/600)+' 鍋'}</button><button class="primary" data-add="${l.id}">＋ 排鍋</button></div>
+  <small id="hint${l.id}"></small>`}</article>`
+ }).join('')||'<article>沒有符合的批次。可切換「全部」查看尾豆或已排滿的庫存。</article>';
+ for(const l of shown)if($('g'+l.id)) hint(l.id)
+}
+function hint(id){
+ const n=Number($('g'+id).value),left=stock(state,id).free-n;
+ const el=$('hint'+id);
+ el.className=left>0&&left<200||left<0?'warn':'';
+ el.textContent=!Number.isInteger(n)||n<200||n>600?'請輸入 200–600 整數克':left<0?'短少 '+(-left)+' g':left===0?'這鍋剛好用完':'排後剩 '+left+' g'+(left<200?'，不足一鍋':'')
+}
+const bag=r=>'袋 '+String(r.bag).padStart(2,'0');
+function render(){
+ $('dirty').textContent='';
+ catalog();
+ const q=state.queue,d=state.done;
+ $('undo').disabled=!prev;
+ $('mobileSummary').textContent=q.length+' 鍋 · '+sum(q)+' g';
+ $('summary').textContent='待烘 '+q.length+' 鍋 / '+sum(q)+' g　已入豆 '+sum(d)+' g';
+ $('queue').innerHTML=q.map((r,i)=>`<article><div class="row"><b>${i?'第 '+(d.length+i+1)+' 鍋':'下一鍋'} · ${bag(r)}</b><span class="tag">${r.id} · ${r.g} g</span></div>
+ <h3>${lot(r.id).name}</h3>
+ <div class="qty"><input aria-label="${bag(r)} 克數" type="number" inputmode="numeric" id="w${i}" value="${r.g}">g
+ <button data-op="edit" data-i="${i}">套用重量</button>${i?'':`<button class="primary" data-op="charge" data-i="0">試算已入豆</button>`}</div>
+ <div class="tools compact">${[['up','↑','往前'],['down','↓','往後'],['copy','複製','複製'],['remove','移除','移除']].map(([op,label,title])=>`<button aria-label="${bag(r)} ${title}" data-op="${op}" data-i="${i}" ${op==='up'&&!i||op==='down'&&i===q.length-1?'disabled':''}>${label}</button>`).join('')}</div></article>`).join('')||
+ '<article>'+(d.length?'待烘清單已完成。':'先選一批生豆，輸入重量後按「＋ 排鍋」。')+'</article>';
+ $('done').innerHTML=d.length?'<h3>已試算用量</h3>'+d.map(r=>`<p>${bag(r)} · ${r.id} · ${r.g} g</p>`).join(''):''
+}
+$('search').oninput=catalog;
+$('sort').onchange=$('default').onchange=catalog;
+$('resetFilter').onclick=()=>{$('search').value='';$('sort').value='all';catalog()};
+$('lots').oninput=e=>hint(e.target.id.slice(1));
+$('lots').onclick=e=>{
+ const {fill,add}=e.target.dataset;
+ try{
+  if(fill){
+   const current=validate(edited()),free=stock(current,fill).free;
+   if(free<200)throw Error("調重後不足一鍋");
+   if(free<=600){$('g'+fill).value=free;hint(fill);return}
+   const n=Math.ceil(free/600);
+   const grams=Array.from({length:n},(_,i)=>Math.floor(free/n)+(i<free%n?1:0));
+   if(confirm('排入 '+fill+' 全部庫存？ '+grams.join(' + ')+' g'))
+    commit(grams.reduce((s,g)=>change(s,'add',fill,g),current),'已均分排入 '+n+' 鍋')
+  }
+  if(add)commit(change(edited(),'add',add,Number($('g'+add).value)),add+' 已預留，實存不變')
+ }catch(err){say(err.message)}
+};
+$('queue').onclick=e=>{
+ const {op,i}=e.target.dataset;
+ if(!op)return;
+ try{
+  const n=Number(i),g=Number($('w'+i).value),next=change(edited(),op,n,g);
+  if(op==='edit'&&!pendingWeights()){say('重量未變更');return}
+  if(op==='charge'&&!confirm('確認試算已入豆？ '+bag(state.queue[0])+' · '+state.queue[0].id+' · 實秤 '+g+' g'))return;
+  commit(next,op==='charge'?'已記入示範用量 '+g+' g':'排程已更新')
+ }catch(err){say(err.message)}
+};
+$('undo').onclick=()=>{if(prev && commit(prev,'已復原',true)){prev=null;$('undo').disabled=true}};
+$('clear').onclick=()=>{if(confirm('清空示範排程與入豆紀錄？'))commit(empty(),'已重置',true)};
+$('export').onclick=()=>{
+ let output;try{output=draft(validate(edited()))}catch(err){say(err.message);return}
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(output,null,2)],{type:'application/json'}));
+ a.download='EL600-demo-plan.json';a.click();say('已匯出待排重量，未套用的修改仍保留在畫面');setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};
+$('import').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  if(f.size>50000)throw Error('檔案超出示範草稿大小');
+  const next=receive(state,JSON.parse(await f.text()));
+  if(confirm('以 '+next.queue.length+' 鍋，共 '+sum(next.queue)+' g 取代現有待排清單？'))commit(next,'草稿已載入',true)
+ }catch(err){say('未載入 · '+err.message)}
+ e.target.value=''
+};
+function tab(){
+ const guide=location.hash==='#guide';
+ $('guide').hidden=!guide;$('planner').hidden=guide;
+ $('guideTab').setAttribute('aria-pressed',String(guide));
+ $('planTab').setAttribute('aria-pressed',String(!guide));
+ window.scrollTo(0,0)
+}
+$('guideTab').onclick=()=>location.hash='guide';
+$('planTab').onclick=()=>location.hash='plan';
+window.onhashchange=tab;
+function jumpLabel(){
+ const inQueue=$('schedule').getBoundingClientRect().top<innerHeight*.55;
+ $('jump').firstElementChild.textContent=inQueue?'回到選豆 ↑':'查看排鍋 ↓';
+ return inQueue
+}
+$('jump').onclick=()=>$(jumpLabel()?'catalog':'schedule').scrollIntoView();
+window.addEventListener('scroll',jumpLabel,{passive:true});
+render();tab();jumpLabel();
+</script></body></html>

@@ -1,0 +1,132 @@
+﻿<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EL600｜升溫回放與整合設計</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:24px 5% 64px;background:#0a1714;color:#eef4ec;font:16px/1.75 system-ui,sans-serif}a,small,h2{color:#77dfb8}header,nav,.stats{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #345048;padding-bottom:14px}h1{font-size:clamp(26px,5vw,40px);margin:22px 0 0}h2{font-size:21px;margin:32px 0 4px}p{margin:6px 0 16px;color:#bfd2ca}section{background:#112720;padding:18px;border:1px solid #345048;border-radius:12px;margin-top:22px}select,button{min-height:48px;font:inherit;background:#1e4036;color:white;border:1px solid #528974;border-radius:6px;padding:7px;cursor:pointer}input{accent-color:#78dfb6;cursor:pointer}input[type=range],canvas{width:100%;display:block}canvas{height:270px;margin:10px 0}input[type=range]{margin:0;height:32px}.stats{margin:18px 0;flex-wrap:nowrap}.stats strong{display:block;font:600 clamp(20px,4vw,32px) monospace}label,small,.stats{font-size:14px}.gold,#status{color:#ffca86}li{margin-bottom:10px}ol{padding-left:24px}code{overflow-wrap:anywhere}details{border-top:1px solid #345048;padding:12px 0}summary{cursor:pointer;font-weight:bold}summary:hover{color:#77dfb8}@media(max-width:500px){section{padding:10px}.stats{gap:4px;font-size:12px}canvas{height:235px}}
+button:disabled{opacity:.45;cursor:default}button:enabled{border-color:#77dfb8}#eventStatus{margin-top:10px;color:#ffca86}</style>
+<header><b>EL600　/　設計驗證</b><a href="EL600-handlog.html">另開手動紀錄 ↗</a><a href="EL600-手機直連烘焙紀錄-規劃書.html">完整規劃書 ↗</a></header>
+<h1>升溫回放與斷線測試</h1>
+<p>2026-12-14　現有資料只涵蓋低溫升溫與回落。拖動時間軸讀取實測點，切換時間窗比較升溫率。全程離線，不連接烘豆機。</p>
+<section>
+<nav><select id="run" aria-label="紀錄"><option>21:43:46 · 642 筆</option><option>21:42:10 · 99 筆</option></select>
+<select id="span" aria-label="升溫率時間窗"><option value="30">30 秒趨勢</option><option value="15">15 秒細節</option></select>
+<label><input id="gap" type="checkbox"> 模擬斷線 10 秒</label></nav>
+<div class="stats"><div>經過時間<strong id="time"></strong></div><div style="color:#77dfb8">豆溫 °C<strong id="bt"></strong></div><div class="gold">升溫率 °C/min<strong id="rate"></strong></div></div>
+<canvas id="plot" aria-label="上圖為豆溫，下圖為升溫率，虛線標記選取時間"></canvas>
+<input type="range" id="cursor" min="0" aria-label="選取經過秒數">
+<div id="status" role="status"></div>
+<small id="info"></small>
+</section>
+<section>
+<h2 style="margin-top:0">機旁按鍵演練</h2>
+<p>拖動時間軸，再按當下事件。所有機械操作均由人完成。此處只記時間，可在斷線時按鍵，事後復原。只演練一鍋，重新整理即清除，不計入庫存。</p>
+<nav><button id="charge">記下已入豆</button><button id="crack">一爆開始</button><button id="drop">記下已下豆</button><button id="undo">復原</button></nav>
+<div id="eventStatus" role="status"></div><ol id="events"></ol>
+<small>此處使用低溫測試資料，按鍵與實際烘焙無關。兩份紀錄分開演練。</small>
+</section>
+<h2>01　先釐清資料品質</h2>
+<p>兩份 watch 共 741 列，有 12 個相同秒數，其中 21:43:47、21:43:54 的讀值相差 0.1°C。舊報告按時刻合併成 729 點，這裡分開保留。長檔升至 67.3°C 前未觀察到逆向跳動。15 次下降 0.1°C 均在峰值後，末筆為 65.8°C，無法由此判定雜訊來源、控制器濾波或一爆特徵。</p>
+<p>舊工具每輪查完才等一秒，時間只記到整秒。長檔 641 個間隔中有 72 個顯示為兩秒，不能直接判為掉包。回放以當前點和至少相隔所選秒數的最近舊點計算 Δ°C × 60 ÷ 實際秒差。明確斷線或相鄰點超過兩秒就重開時間窗。兩秒是回放暫定值，手機應另記每次逾時。</p>
+<h2>02　從接線到收鍋</h2>
+<details open><summary>唯讀採集與復原（以下為 Android 候選，平台待驗）</summary>
+<p>手機走 OTG，Windows 保留 Artisan 閘道作獨立比對。兩端輪流接線。依 <a href="https://developer.android.com/develop/connectivity/usb/host">Android USB Host</a> 枚舉 1A86:7523、確認授權、用 <a href="https://github.com/mik3y/usb-serial-for-android">CH340 驅動</a> 開 19200 8N1。拔除立即關閉連線，重插重新檢查授權。拒絕時保留手動計時與事件。</p>
+<p>手機僅送 <code>01 03 01 01 00 01 D4 36</code>。單一請求在途，累積分段回覆，依 <a href="https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf">Modbus §6.3</a> 區分正常 01 03 02 與例外 01 83。驗長度及 RTU CRC 後才解析。測試向量 <code>01 03 02 00 E0 B9 CC</code> 應得 22.4°C。逾時、例外、錯站、錯 CRC 分類記缺口，不沿用上次溫度。</p>
+<p>以 <a href="https://developer.android.com/reference/android/os/SystemClock">elapsedRealtime()</a> 排定每秒期限，另記完成時間。錯過期限跳過，不連發補取。UTC 僅供日期與跨設備對照。重開 App 檢查開機識別與未結束鍋次，無法確認同一次開機就分段，提示人工接續。</p></details>
+<details open><summary>單探針判點與操作</summary>
+<p>預熱 → 手動入豆 → 烘焙 → 手動下豆 → 鍋間。由操作者按鍵記下已完成的動作。溫降不改變鍋次或庫存。缺口內按鍵只記時間，溫度留空。回溫點只供事後分析。</p>
+<p>參照 <a href="https://artisan-scope.org/assets/docs/Artisan%201-3%20Release%20Notes.pdf#page=6">Artisan 曲線設定</a>，比對時一併記錄取樣、時間窗和濾波。既有 .aset 為 3 秒，手機目標 1 秒。先對同時刻原始 BT，再比較衍生值。未標一爆不算發展比，跨缺口不積分，參考時間差只在回溫後同向通過目標溫度時計算。</p></details>
+<details open><summary>離線、同步與錄音</summary>
+<p>依 <a href="https://developer.android.com/topic/architecture/data-layer/offline-first">Android 離線架構</a>，本機資料庫以 segmentId、seq 識別樣本，另記可空的 batchId、elapsedMs、utc、raw257、品質碼，鍋次連回場次與豆單快照。事件以 eventId 追加，修正指向原事件。結鍋與待傳任務同一交易提交，補登產生新版本。</p>
+<p>NAS 以 batchId、版本及 SHA-256 驗收。先傳暫存、讀回驗證，再發布完成清單。相同版本同摘要跳過，異摘要保留雙方待核對。總表按每鍋最新已確認版本重建，取消鍋不計，重傳不重扣。豆單缺編號或重號時沿用上次有效快照並提示日期。主檔與 NAS 協定確認後再接實際服務。</p>
+<p>由使用者在前景開啟錄音，依系統與目標版本處理<a href="https://developer.android.com/develop/background-work/services/fgs/service-types">前景服務和權限</a>。先檢查 <a href="https://developer.android.com/media/platform/mediarecorder">UNPROCESSED 支援</a>，不支援可試 VOICE_RECOGNITION，記下實際選項。48 kHz 單聲道 16-bit PCM 三小時約 1.04 GB，分段存檔並記單調時間。空間不足先停錄音，保留測溫。</p></details>
+<h2>03　依風險驗收</h2>
+<ol><li><b>桌面回放</b>　切換長短檔與 15 / 30 秒。模擬中斷時兩條線留白，恢復後先顯示 BT，滿窗才恢復升溫率。</li>
+<li><b>手機接線</b>　兩機各跑 10 分鐘，留存每秒成功、錯誤及漏排數，抽查面板對時。測拒絕授權、拔插、鎖屏與程序重啟，確認事件可補、既有資料可回讀。</li>
+<li><b>全場負載</b>　亮屏、OTG、錄音並行三小時，記電量、溫度、剩餘空間和取樣缺口。沿用 Xperia X 結束剩電至少 30% 的選機條件。Pixel 3 另測無線充電時溫升。</li>
+<li><b>實烘與同步</b>　驗證升溫、降溫、缺測都不會自行建立或結束鍋次。斷網結鍋、傳到一半中斷、重傳兩次、修正克數後再傳，核對摘要、總表與庫存只計一次。錄音按場次分開評估，避免同場片段混入訓練與驗證。</li></ol>
+<footer><a href="el600-diagnostics/EL600-檢測報告.html">原始檢測報告</a>　·　<a href="el600-diagnostics/watch-20261214-214346.csv">長檔 CSV</a>　·　<a href="el600-diagnostics/watch-20261214-214210.csv">短檔 CSV</a></footer>
+<script>
+const runs=/*RUNS*/;
+const $=id=>document.getElementById(id);
+const clock=t=>[Math.floor(t/60),t%60].map(v=>String(v).padStart(2,'0')).join(':');
+function calculate(rows,span,cut){
+  const out=[];
+  let base=0,segment=0;
+  for(const [t,raw] of rows){
+    if(cut!==null && t>=cut && t<cut+10) continue;
+    const i=out.length;
+    if(i && t-out[i-1].t>2){base=i;segment++}
+    while(base+1<i && t-out[base+1].t>=span) base++;
+    const old=out[base], dt=old?t-old.t:0;
+    out.push({t,raw,segment,dt,rate:dt>=span?(raw-old.raw)*6/dt:null});
+  }
+  return out;
+}
+const logs=[[],[]];
+function actions(){
+ const log=logs[$('run').selectedIndex],t=Number($('cursor').value);
+ const last=log[log.length-1],closed=last?.name==='下豆';
+ const earlier=last && t<=last.t;
+ $('charge').disabled=!!last;
+ $('crack').disabled=!last||last.name!=='入豆'||earlier;
+ $('drop').disabled=!last||closed||earlier;
+ $('undo').disabled=!last;
+ $('eventStatus').textContent=closed?'本鍋已結束。可復原最後標記。':!last?'將時間軸移至想開始的時刻，再按入豆。':earlier?'請將時間軸往後移，或復原上個標記。':'鍋內 '+clock(t-log[0].t)+' · 一爆可略過，仍可下豆';
+ $('events').innerHTML=log.map(e=>`<li>${clock(e.t)}　${e.name}　${e.bt==='—'?'無測溫，僅留時間':e.bt+' °C'}</li>`).join('');
+}
+for(const id of ['charge','crack','drop','undo'])$(id).onclick=()=>{
+ const log=logs[$('run').selectedIndex];
+ if($(id).disabled)return;
+ if(id==='undo')log.pop();
+ else log.push({name:({charge:'入豆',crack:'一爆開始',drop:'下豆'})[id],t:Number($('cursor').value),bt:$('bt').textContent});
+ actions()
+};
+let cache={};
+function draw(reset=false){
+  const rows=runs[$('run').selectedIndex], end=rows[rows.length-1][0];
+  const span=Number($('span').value), cut=$('gap').checked?Math.floor(end/2):null;
+  const key=[end,span,cut].join('/');
+  if(cache.key!==key){
+    const points=calculate(rows,span,cut);
+    cache={key,points,byTime:new Map(points.map(p=>[p.t,p]))};
+  }
+  const data=cache.points,slider=$('cursor');
+  slider.max=end;
+  if(reset) slider.value=cut===null?rows[Math.floor(rows.length/3)][0]:cut+5;
+  const t=Number(slider.value), lost=cut!==null && t>=cut && t<cut+10;
+  const p=cache.byTime.get(t);actions();
+  $('time').textContent=clock(t);
+  $('bt').textContent=p?(p.raw/10).toFixed(1):'—';
+  $('rate').textContent=p && p.rate!==null?p.rate.toFixed(2):'—';
+  $('status').textContent=lost?'模擬斷線中，計時繼續':!p?'此秒無取樣，未插值':p.rate===null?'等待連續資料滿 '+span+' 秒':'原始值 '+p.raw+'　·　實際窗長 '+p.dt+' 秒';
+  $('info').textContent='共 '+rows.length+' 筆　/　'+clock(end)+(cut===null?'　·　原始紀錄':'　·　模擬中斷 '+clock(cut)+' 至 '+clock(cut+10));
+  const c=$('plot'), w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;
+  if(c.width!==Math.floor(w*d)||c.height!==Math.floor(h*d)){c.width=w*d;c.height=h*d}
+  const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);g.setLineDash([]);g.font='12px monospace';
+  const x=s=>40+s/end*(w-48);
+  if(cut!==null){g.fillStyle='#693e35';g.fillRect(x(cut),0,x(cut+10)-x(cut),h-24)}
+  function line(field,top,bottom,color){
+    const values=data.map(v=>field==='raw'?v.raw/10:v.rate);
+    const valid=values.filter(v=>v!==null);
+    const lo=Math.floor(Math.min(...valid)),hi=Math.ceil(Math.max(...valid));
+    const y=v=>bottom-(v-lo)/(hi-lo||1)*(bottom-top);
+    for(const n of [lo,hi]){
+      g.fillStyle=color;g.fillText(n,3,y(n)+4);
+      g.fillStyle='#315146';g.fillRect(40,y(n),w-40,1)
+    }
+    g.beginPath();g.strokeStyle=color;g.lineWidth=2;
+    values.forEach((v,i)=>{
+      if(v===null)return;
+      const next=i && values[i-1]!==null && data[i].segment===data[i-1].segment;
+      g[next?'lineTo':'moveTo'](x(data[i].t),y(v))
+    });g.stroke()
+  }
+  line('raw',10,h*.48,'#77dfb8');line('rate',h*.59,h-28,'#ffca86');
+  g.fillStyle='#bed4ca';
+  for(let i=0;i<=4;i++)g.fillText(clock(Math.round(end*i/4)),x(end*i/4)-i*9,h-4);
+  g.strokeStyle='#fff';g.lineWidth=1;g.setLineDash([3,4]);g.beginPath();g.moveTo(x(t),0);g.lineTo(x(t),h-24);g.stroke()
+}
+for(const id of ['run','gap'])$(id).onchange=()=>draw(true);
+$('span').onchange=$('cursor').oninput=()=>draw();
+window.addEventListener('resize',()=>draw());draw(true);
+</script></html>

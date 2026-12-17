@@ -1,0 +1,69 @@
+# EL600 烘焙紀錄系統工作區
+
+> **目前進度（2026-12-17）**：**第一階段「Chrome 101 離線網頁版 PWA（`web/`）＋ Google Drive／試算表連動端點（`apps-script/`）」已實作完成並通過全套自動化與實機資料驗證。**
+> **後續保留（第二階段）**：原生 Android APK（`android/` 留存待命）、NAS 備份排程與進階擴充，待第一階段實烘回饋後決定。
+
+---
+
+## 快速上手（3 步驟實測連動 Google Drive 與 EL600）
+
+1. **部署 Google Drive 專屬入口（5 分鐘，一次完成）**：
+   照 **[apps-script/DEPLOY.md](apps-script/DEPLOY.md)** 把 [apps-script/Code.gs](apps-script/Code.gs) 貼上你的 Google Apps Script，設定 `SECRET`、`FOLDER_ID`、`SHEET_ID` 並發布為 Web App。
+2. **啟動本機網頁伺服器（或將 `web/` 直接部署至 GitHub Pages）**：
+   ```powershell
+   python -B web/dev_server.py 8600
+   ```
+   - 電腦開 `http://127.0.0.1:8600/`（可直接用設定內的「模擬訊號演練」先測試完整錄鍋、`.alog` 匯出與真實上傳 Google Drive）。
+   - Xperia X 開 `http://<電腦區網 IP>:8600/`（搭配 `chrome://flags` 開啟該網址為安全來源；放上 GitHub Pages HTTPS 後免設 flag 並可離線冷啟）。
+3. **一鍵驗證 Google Drive 連動與上機**：
+   點網頁右上角 **「設定」** → 貼上 Apps Script 網址與 `SECRET` → 按 **「測試 Drive 連線與寫入」** 看到綠燈 **PASS**，即可接上 EL600 實測與烘豆。
+
+---
+
+## 專案目錄結構
+
+```text
+D:\Develop\coffee\
+├── README.md                              # 本總覽與啟動入口
+├── start-el600.cmd                        # Windows 一鍵啟動 EL600 Modbus TCP 閘道＋Artisan
+├── EL600-Archive.cmd                      # Windows 離線歸檔工具入口
+│
+├── web/                                   # ★ 第一階段：機旁採集 PWA（純 ES2020，相容 Chrome 101，零外部依賴）
+│   ├── index.html                         #   單頁極簡機旁介面（首屏大字溫度/OLS RoR/發展比 + 設定與 Drive 自檢）
+│   ├── styles.css / sw.js / manifest.webmanifest
+│   ├── dev_server.py                      #   零依賴本機／區網測試伺服器
+│   ├── src/                               #   modbus, ch340, usb, roast, alog, storage, sync, app
+│   └── tests/el600.test.mjs               #   8 項單元與端到端整合測試（含 R2 實機資料與 Code.gs 對接）
+│
+├── apps-script/                           # ★ 第一階段：個人 Google Drive ＋「最新豆」試算表專屬入口
+│   ├── Code.gs                            #   ping / test_write / catalog / upload（HMAC 驗證＋冪等去重）
+│   └── DEPLOY.md                          #   5 分鐘部署步驟與 10 秒金鑰撤銷 SOP
+│
+├── docs/                                  # 文件中心
+│   ├── EL600-主計畫與實測裁定方案.md        #   現行基準文件（實測證據、裁定規則與操作卡）
+│   └── history/                           #   v1.0／v1.1 與 2026-12-16 診斷原稿封存
+│
+├── data/                                  # 實測原始證據（唯讀留存）
+│   ├── 20261214-windows-el600/            #   Windows 掃描、升溫 CSV、檢測報告、CH340 3.5.2019.1 驅動
+│   └── 20261216-xperia-x/                 #   Xperia X 實機 R1／R2 原始檔（SHA-256 已驗證）
+│
+├── android/                               # 第二階段保留：Android 原生 0.2 候選源碼與建置工具
+├── tools/                                 # Windows 電腦端工具（gateway / artisan-settings / archive）
+└── prototypes/                            # 早期 HTML 原型頁（含離線手記救援頁）與測試
+```
+
+---
+
+## 本機回歸測試（專案根目錄執行）
+
+```powershell
+node --test web/tests/el600.test.mjs
+node prototypes/tests/test_architecture.mjs
+node prototypes/tests/test_handlog.mjs
+node prototypes/tests/test_planner.mjs
+node prototypes/tests/test_replay.mjs
+node android/tests/portable.mjs
+python -B android/tests/test_ledger.py
+python -B tools/archive/test_archive.py
+python -B -m unittest tools.gateway.test_gateway
+```

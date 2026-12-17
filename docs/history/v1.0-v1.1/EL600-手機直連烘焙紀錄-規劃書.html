@@ -1,0 +1,306 @@
+﻿<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EL600 手機直連烘焙紀錄系統 規劃書</title>
+<style>
+:root{--bg:#08110d;--panel:#0e1b15;--panel2:#12241c;--line:#1f3a2e;--text:#e4efe8;--mute:#8ea79a;--green:#3ecf8e;--green2:#1f8f5f;--blue:#6aa9ff;--brown:#c79a6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.7 "Segoe UI","Microsoft JhengHei",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:28px;margin:0 0 4px}h2{font-size:19px;margin:46px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line);color:var(--green)}
+h3{font-size:15px;margin:22px 0 8px}.sub{color:var(--mute);margin:0 0 22px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:12px 0}
+.key{border-left:3px solid var(--green)}.warn{border-left:3px solid var(--brown)}.info{border-left:3px solid var(--blue)}
+table{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:14px}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;background:var(--panel2)}code{font-family:Consolas,monospace;font-size:13px;background:var(--panel2);padding:1px 6px;border-radius:4px}
+ul,ol{margin:6px 0;padding-left:22px}li{margin:3px 0}
+.ok{color:var(--green);font-weight:600}.todo{color:var(--brown);font-weight:600}.opt{color:var(--blue);font-weight:600}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:12px 0}
+.node{flex:1 1 150px;background:var(--panel);border:1px solid var(--green2);border-radius:10px;padding:10px 12px;font-size:14px}
+.node b{display:block;color:var(--green);margin-bottom:2px}.node.o{border-color:var(--line);border-style:dashed}.node.o b{color:var(--blue)}
+.arrow{align-self:center;color:var(--mute);font-size:18px}
+.steps{counter-reset:s;list-style:none;padding:0}.steps li{counter-increment:s;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px 10px 50px;margin:8px 0;position:relative}
+.steps li::before{content:counter(s);position:absolute;left:14px;top:10px;width:24px;height:24px;border-radius:50%;background:var(--green2);color:#04100b;font-weight:700;text-align:center;line-height:24px}
+footer{margin-top:50px;color:var(--mute);font-size:13px}
+a{color:var(--blue)}h2,section{scroll-margin-top:16px}td,th{overflow-wrap:anywhere;vertical-align:top}summary{cursor:pointer}@media(max-width:600px){main{padding:20px 12px}th,td{padding:7px 4px}h1{font-size:24px}table{font-size:14px}}
+</style></head><body><main>
+<h1>EL600 手機直連烘焙紀錄系統 規劃書</h1>
+<div class="box key"><b>EL600 是手動操作的機械式烘豆機。</b> 入豆、調整火力與風門、下豆均由人完成。軟體只能讀取溫度及記下人按鍵的時刻。溫降、斷線、計時到點都不代表操作者已經入豆或下豆。<br><a href="EL600-handlog.html">直接開啟手動紀錄與換機備份 ↗</a>　<a href="#transfer">跨設備驗收及救援</a></div>
+<div class="box info"><b>v1.1 · 2026-12-16　平台仍待實測</b><br><a href="EL600-spec-v1.1.html">先讀完整需求、選型與交付規格 →</a>　<a href="EL600-X-architecture.html">Xperia X 架構與驗收工具</a>　<a href="README.md">實施計畫</a></div>
+<p class="sub">2026-12-16 整合修訂｜原案 2026-12-14｜依據：烘豆機 USB 實測、三支手機檢測報告、Artisan 5.0.0 原始碼、Cropster 等公開資料</p>
+
+<div class="box info"><a style="color:var(--blue)" href="EL600-replay.html">開啟升溫回放、設計依據與驗收步驟 ↗</a>　可離線切換 15／30 秒時間窗並模擬斷線。以下終端功能為設計目標，手機尚未實機驗收。</div>
+<div class="box key"><a style="color:var(--green)" href="EL600-planner.html">試排今日鍋次 ↗</a>　<a style="color:var(--blue)" href="EL600-planner.html#guide">部署、運算分工與庫存設計 ↗</a>　示範使用虛構批次，尚未接入正式資料。</div>
+<div class="box key"><a href="#review">閱讀平台取捨、訊號依據與故障驗收</a>　<a href="#workflow">查看操作流程</a></div>
+<h2>1. 設計方向與驗證條件</h2>
+<div class="box key"><ul>
+<li><b>連線</b>：烘豆機 USB-A 經 OTG 轉接頭直接插手機，不經電腦。</li>
+<li><b>平台</b>　先驗純網頁能否離線直讀並脫離畫面持續工作。未達標再測原生服務搭配網頁管理。Android 0.2 僅為候選。</li>
+<li><b>主力手機</b>：優先驗證 Xperia X 的 OTG、復原及保存；三小時結束目標剩電至少 30%。未通過時用同一腳本評估 Pixel 3。</li>
+<li><b>存放</b>　先存手機。烘中可用可信 Wi-Fi 自動排傳，失聯延後重試。NAS 僅假設提供檔案分享，讀回核驗才算完成。</li>
+<li><b>豆單</b>：持續同步，不是一次性匯入。豆款與採購以一份主檔為準，開場前嘗試刷新，離線沿用最近有效版本。用量由主手機獨立記帳。詳見第 9 節。</li>
+<li><b>唯讀</b>：對烘豆機只讀取溫度，永不寫入。</li>
+<li><b>Artisan</b>：留在電腦上做事後分析，終端匯出它能開的檔案。</li>
+</ul></div>
+
+<section id="review">
+<h2>先決定這台機器值得做什麼</h2>
+<div class="box key"><b>驗收一鍋的標準</b>　事後能答出「哪一袋、實際幾克、什麼時候入豆和下豆、當時讀到什麼、哪些時段不知道」。現場操作者應能看著機器完成主要動作，不必等轉圈、網路、選單或演算法。</div>
+<h3>平台選擇取決於誰必須一直醒著</h3>
+<table><tr><th>選項</th><th>最省力的用途</th><th>何時採用或放棄</th></tr>
+<tr><td>既有 Windows ＋ Artisan</td><td>已能讀取溫度。用它建立第一份完整烘焙基準，保留原始曲線與人工事件。</td><td>能接受電腦在場，這條路開發量最小。若手機長測不穩先退回此路徑。兩端輪流接線，切換一定標缺口。</td></tr>
+<tr><td>網頁或 PWA</td><td>先測直接採集。選豆、排程、回看與杯測。無需 USB 時可跨平台共用同一畫面。</td><td><a href="https://developer.chrome.com/docs/capabilities/serial">Chrome 說明</a>列出 Android 的 WebUSB 與相容層路徑。仍要驗證這顆 CH340 的初始化、舊瀏覽器及背景存活。能安裝到桌面不代表可持續採集。</td></tr>
+<tr><td>Android 原生採集</td><td>不帶電腦、直接 OTG、拔插復原、螢幕變化後延續同場。只讓服務持有 USB，畫面隨時可重建。</td><td>純網頁未過門檻時評估。先做最小採集器，通過下方門檻再投入完整操作介面。主手機也能獨立排程，沿用同一份資料模型。</td></tr>
+<tr><td>固定採集盒 ＋ 瀏覽器</td><td>設備常駐機旁，讀 USB、落盤並提供區網畫面，手機換機不影響採集。</td><td>若兩支手機都過不了 OTG、溫升或續航測試，且接受多一台需供電維護的設備，再比較。網路故障仍須能在機旁標記事件。</td></tr></table>
+<p>採集必須獨立於畫面。網頁先驗授權、冷啟、重載、鎖屏及自動歸檔。原生候選才需開發端 JDK 和 SDK 建置 APK，並依實際 Android 版本驗證<a href="https://developer.android.com/develop/background-work/services/fgs/service-types">前景服務</a>。所有路線均須驗證意外終止復原。錄音另行授權。</p>
+<h3>每個訊號都要能回答一個問題</h3>
+<table><tr><th>決策</th><th>來源與用途</th><th>留下與捨棄</th></tr>
+<tr><td>這鍋的溫度怎樣變？</td><td>CH340 是 USB 轉串列介面。以站 1、FC03 讀 257，一次一個暫存器。面板低溫比對、連續紀錄及現有 Artisan 設定支持此選擇。</td><td>保留 raw257、換算版本及品質。÷10 是顯示倍率，0.1°C 是步進；尚未證明全量程精度、探針位置或豆芯溫度。畫面標「機器溫度 BT」，預熱時標「預熱探針」。</td></tr>
+<tr><td>為何只接一個通道？</td><td>65 是 257 的鏡像，263 隨通訊變動。256、258 等尚未證實是設定值或實際輸出。</td><td>僅診斷工具讀其他區塊。無證據時 ET、火力、風門留空。即使功率插座有數據，也只記整機瓦數，不能代填旋鈕。</td></tr>
+<tr><td>為何一秒一次？</td><td>實測單讀 p95 約 26.5 ms，通訊餘裕足。長檔 642 筆中 287 次與前值相同。1 Hz 是起始折衷，重複值也是有效採樣。</td><td>保存每次預定時間、回覆完成時間、序號和品質。另用完整烘程實測較快取樣後離線降採樣至 1、3 秒，比較判點偏差和耗電，再定頻率。勿把讀取速度當作感測器更新率。</td></tr>
+<tr><td>哪一刻做了什麼？</td><td>人工按鍵最接近操作意圖。人工記錄的入豆、下豆定義鍋次；一爆起點才可算發展時間。轉黃、火力、風門按需記。</td><td>記事件發生時間、登錄時間、來源、修訂鏈與關聯樣本。人工按鍵記觸發時間，漏記只由人補登。缺測不配溫；未標一爆不顯示 0% 發展比。</td></tr>
+<tr><td>這次能否重烘？</td><td>批號、實秤量、參考鍋版本、鍋序、前鍋間隔、出豆重及杯測能解釋差異。</td><td>只複製配方和參考，另建袋號與鍋次。記下當時使用的豆款快照，不複製整份採購表、價款或聯絡資料。秤重未確認時標示計畫值，留待核銷。</td></tr>
+<tr><td>什麼先不收？</td><td>手機氣壓、冷機室溫推估、BLE、音檔與照片均非主流程所需。冷機探針只有在環境平衡後才有比較意義。</td><td>預設關閉。錄音先選短段並標記一爆，確認可辨識才整場錄；分段記起訖、取樣格式、路由與缺口。匯出預設不帶音訊，未選擇保留的實驗檔在檢視後可刪。</td></tr>
+</table>
+<h3>畫面跟著現場階段改變，主要按鍵位置固定</h3>
+<ol class="steps">
+<li><b>開啟</b>　有未完成場次時先顯示最後已保存時間、袋號、目前連線及「接續」。沒有才顯示今日清單、上次配方和「直接記一鍋」。不強制登入、更新豆單或啟用錄音。</li>
+<li><b>備料</b>　桌面一次核對總重、可排量和儲位；手機依袋號逐袋秤。允許整組調重後一起驗算。已秤重就不再問，錯袋先換袋再入豆。臨時豆、實秤超帳或缺少重量可先記事件，待核銷時再解決差額，保留原始時刻。</li>
+<li><b>接線與預熱</b>　分別顯示「未偵測 USB」「等待授權」「已接線，等待有效回覆」「最近有效讀值距今幾秒」。只有校驗通過才顯示溫度。預熱從第一筆開始連續記整場，鍋次只切時間區間，鍋間資料也能保留。</li>
+<li><b>入豆</b>　核對袋號後長按「已入豆」，滑出取消。按下立即回饋，確認後以按下時刻記錄並轉為待保存。交易完成才顯示已保存。重按同一動作不重扣。漏記時保留原始曲線，事後由人補點並註明估計。</li>
+<li><b>烘焙</b>　首屏只留鍋內時間、BT、升溫率、連線與保存狀態。參考線預先載入，無參考時留空。一爆與下豆分開固定，轉黃和旋鈕收進次要列。按鍵至少 48 dp；不靠顏色單獨傳意。實體鍵需先測試，忽略長按重複，畫面按鍵永遠可用。</li>
+<li><b>下豆與換鍋</b>　長按標記已下豆，整場採集不停。立即可撤回誤觸，撤回只修正邊界，不退回已用豆量。顯示下一袋及回升狀況，不因降溫自動開始第二鍋。無下一袋時提供長按結束場次，未補資料集中列出。</li>
+<li><b>收場</b>　分列本機已保存、待傳、NAS 已核驗、待補項與缺口。沒有網路也可離開。先傳帳本及曲線，音訊最後。允許隨時匯出可讀 CSV 及帶版本的完整資料包；真正的 Artisan 相容性須在指定版本開檔核對。</li>
+</ol>
+<h3>故障時哪些功能仍然有效</h3>
+<table><tr><th>故障</th><th>畫面與處理</th><th>驗收依據</th></tr>
+<tr><td>逾時、錯包、拔線</td><td>第一筆失敗就將即時值與升溫率清空，保留最後有效值及其時間於次欄。計時、按鍵、保存繼續。單一請求在途，逾時後清殘包並等總線安靜，重插重驗授權。</td><td>連續漏讀合併成一段提示。復原後先顯示 BT，滿窗才回復升溫率。FC03 不回傳地址，同站同長度的遲到回覆無法靠 CRC 識別，恢復邊界要標疑義。</td></tr>
+<tr><td>畫面旋轉、鎖屏或程序被殺</td><td>畫面只訂閱狀態，單一服務讀 USB。以場次 ID、開機識別與單調時間接續；無法證明同一次開機就另開分段。程序中止至重接間標缺測。</td><td>強制停止後手動重開，不多一鍋、不重扣，顯示最後成功提交點。不能假定停機期間仍在取樣。</td></tr>
+<tr><td>慢寫、空間不足、電量過低</td><td>USB、資料庫、音訊與 UI 分開執行，事件和樣本序列化提交，佇列有上限。先停音訊與背景工作。持續失敗時常駐「未保存」和待寫筆數，提供抄錄與救援匯出。</td><td>記憶體暫留不顯示已保存。溢位記遺失區段，復原按 ID 重試，無法保存就明確提示改用外部記錄。</td></tr>
+<tr><td>NAS 中斷、兩機同時作業</td><td>同步獨立退避重試。只指定一台正式記帳，備機建立救援場次，交接依袋號核對。版本衝突不覆蓋。</td><td>重傳兩次、舊草稿重載、修正克數後再次傳送，庫存與總表均只計一次。從空機還原核對摘要、鍋數、批次餘額。</td></tr>
+</table>
+<h3>待實測的通過門檻</h3>
+<p>以下是設計目標，尚無手機測試結果。Xperia X 先跑三小時純採集基準，備機比較時使用相同腳本。選配錄音另測。故障演練分開跑，刻意拔插、撤權、鎖屏、切換畫面、改系統時間、斷網、模擬寫入失敗與強制停止。用同一份原始檔比較演算法，避免不同鍋次造成假差異。</p>
+<ul><li>正常段 1 Hz，有效樣本比例目標 ≥99.9%，最長連續缺測暫定不超過 2 秒。整場另報所有缺口，不把故障區間藏進平均值。每一預定取樣須能對應有效、無效或漏排；意外停機時間不明則標未知。</li>
+<li>按鍵至畫面回饋 p95 目標 ≤100 ms，至本機提交 p95 ≤1 秒。主執行緒禁止 USB、檔案與網路等待。長按、連按、重開、換頁與重傳後重複入豆數均須為零。</li>
+<li>以一場 8–10 鍋演練換序、少秤、臨時換豆、漏按一爆、誤按下豆。核對袋號及庫存零錯配、主要事件無強制表單；記錄每鍋操作次數、誤按和最久等待。任何溫降都不得建立、結束鍋次或改變庫存。</li></ul>
+<p class="sub">技術依據　<a href="https://developer.android.com/develop/connectivity/usb/host">USB Host</a> · <a href="https://github.com/mik3y/usb-serial-for-android">CH340 驅動</a> · <a href="https://developer.android.com/topic/performance/vitals/anr">Android 主執行緒</a> · <a href="https://developer.android.com/guide/topics/ui/accessibility/apps">觸控目標</a> · <a href="el600-diagnostics/EL600-檢測報告.html">本機實測</a></p>
+</section>
+<h2>2. 事實基礎：已驗證與待驗證</h2>
+<table>
+<tr><th style="width:44%">項目</th><th style="width:14%">狀態</th><th>依據</th></tr>
+<tr><td>烘豆機通訊：CH340、19200 8N1、Modbus RTU 站號 1、FC03、暫存器 257 ÷10 = °C</td><td class="ok">已驗證</td><td>面板比對約 23°C。原案與診斷紀錄的累計查詢數不同，缺完整逐筆日誌，暫不推算失敗率</td></tr>
+<tr><td>目前只確認一個溫度通道，讀值步進 0.1°C</td><td class="ok">已驗證</td><td>兩份 watch 共 741 列，按秒合併後 729 點。控制器更新頻率未定</td></tr>
+<tr><td>Pixel 3、Xperia X 具 OTG 主機功能與藍牙低功耗、氣壓計</td><td class="ok">已驗證</td><td>手機檢測報告</td></tr>
+<tr><td>Android 上有成熟的 CH340 驅動庫</td><td class="ok">已查證</td><td>usb-serial-for-android 文件</td></tr>
+<tr><td>手機經 OTG 實際讀到這台機器的溫度</td><td class="todo">待驗證</td><td>這顆 CH340 對 Windows 新版驅動有相容問題，Android 驅動初始化可能受影響</td></tr>
+<tr><td>Xperia X 靠電池撐完一場 2–3 小時</td><td class="todo">待驗證</td><td>電池健康 92%，尚未量測實際耗電</td></tr>
+<tr><td>Xperia X 接 OTG 是否需手動按「偵測 USB 裝置」</td><td class="todo">待驗證</td><td>部分 Sony 舊機有此步驟</td></tr>
+<tr><td>火力、風門旋鈕的型式與刻度</td><td class="todo">待核對</td><td>公開資料查不到，需面板照片</td></tr>
+<tr><td>一爆聲與滾筒撞擊聲能否分辨</td><td class="todo">待驗證</td><td>需這台機器的實際錄音</td></tr>
+<tr><td>智慧插座量測功率可反映火力</td><td class="todo">待驗證</td><td>需確認 220V 可本機讀取的型號，以及火力旋鈕是調功率或調目標溫度</td></tr>
+<tr><td>NAS 的連線方式與現有 CSV 欄位</td><td class="todo">待核對</td><td>尚未看到檔案</td></tr>
+</table>
+<p>EL600 公開規格：220V、電熱管 1200W＋濾煙器 800W、容量 200–600 g、滾筒固定 60 轉、內建冷卻滾筒。來源為開箱文，官方網站現僅列新機型。</p>
+
+<h2>3. 系統架構</h2>
+<div class="flow">
+<div class="node"><b>烘豆機 EL600</b>USB-A 公頭，內含 CH340</div><div class="arrow">→</div>
+<div class="node"><b>OTG 轉接頭</b>手機供電並當主機</div><div class="arrow">→</div>
+<div class="node"><b>手機終端</b>每秒讀溫度、畫曲線、記事件</div><div class="arrow">→</div>
+<div class="node"><b>手機本機資料庫</b>逐秒採集，事件立即提交</div><div class="arrow">→</div>
+<div class="node"><b>NAS</b>可信 Wi-Fi 可用時排傳並核驗</div>
+</div>
+<div class="flow">
+<div class="node o"><b>選配：藍牙溫濕度計</b>整場室溫與濕度</div>
+<div class="node o"><b>選配：功率量測插座</b>電壓與整機功率</div>
+<div class="node o"><b>選配：麥克風</b>手機內建或有線外接，錄一爆聲</div>
+<div class="node o"><b>電腦上的 Artisan</b>開啟 終端匯出的檔案做分析</div>
+</div>
+
+<h2>4. 硬體清單</h2>
+<table>
+<tr><th style="width:30%">品項</th><th style="width:12%">必要性</th><th>說明</th></tr>
+<tr><td>USB-C 公轉 USB-A 母 轉接頭</td><td class="ok">備機才需</td><td>Pixel 3 用。Pixel 3 原廠盒附的 Quick Switch Adapter 即此類</td></tr>
+<tr><td>Micro-USB 公轉 USB-A 母 OTG 線</td><td class="ok">必要</td><td>Xperia X 用，必須標明 OTG</td></tr>
+<tr><td>USB-A 公對母延長線 1–2 公尺</td><td class="ok">距離不足才評估</td><td>讓手機遠離熱源</td></tr>
+<tr><td>無線充電板</td><td class="todo">視情況</td><td>Pixel 3 視實測續航與溫升決定</td></tr>
+<tr><td>藍牙溫濕度計</td><td class="opt">選配</td><td>自動記錄整場室溫與濕度</td></tr>
+<tr><td>220V 功率量測插座</td><td class="opt">選配</td><td>僅記整機功率，不代填火力。型號及適用性待確認</td></tr>
+<tr><td>有線麥克風（3.5 mm）</td><td class="opt">選配</td><td>Xperia X 有耳機孔，可貼近機身收音</td></tr>
+</table>
+
+<h2>5. 手機選擇</h2>
+<table>
+<tr><th style="width:22%">項目</th><th>Pixel 3</th><th>Xperia X</th></tr>
+<tr><td>邊用邊充</td><td>支援無線充電，OTG 同時使用待測</td><td>單線方案按無外部供電設計</td></tr>
+<tr><td>電池健康</td><td>76%</td><td>約 92%</td></tr>
+<tr><td>螢幕</td><td>OLED，固定畫面有烙印風險</td><td>LCD，無此問題</td></tr>
+<tr><td>耳機孔</td><td>無</td><td>有</td></tr>
+<tr><td>實體鍵</td><td>音量鍵</td><td>音量鍵＋兩段式快門鍵</td></tr>
+<tr><td>記憶卡</td><td>無</td><td>64 GB</td></tr>
+<tr><td>系統</td><td>Android 12</td><td>Android 8.0</td></tr>
+</table>
+<p>Xperia S 不適用：Android 4.1 過舊，且無藍牙低功耗。</p>
+
+<h2>6. 終端功能分期</h2>
+<h3>第一版：先通過單鍋記錄與復原，再整合排程</h3>
+<ul>
+<li>OTG 連線、每秒讀溫度、即時曲線與升溫率。</li>
+<li>場次與鍋次：電腦可先排草稿，手機也能獨立選豆、按批次預留、調序與確認實秤量。</li>
+<li>入豆與下豆一律人工標記。回溫點僅供曲線分析。轉黃、一爆開始、一爆結束、二爆可按需記錄。</li>
+<li>火力、風門調整按鈕，依實機刻度設計。</li>
+<li>鍋間畫面：回溫狀況、到達入豆溫度提示、下一鍋的豆與袋子編號。</li>
+<li>背景參考曲線，顯示與參考的溫差與時間差。</li>
+<li>全場結束後的待補清單：出豆重、外觀缺陷、備註。</li>
+<li>本機儲存、NAS 同步、豆單讀取與庫存扣減。</li>
+<li>啟動時校驗手機時間；斷線自動重連並標記缺口；程式重開可接回同一鍋。</li>
+<li>選配，預設關閉。前景授權後分段錄音，先只存不分析；拒絕授權仍可測溫。</li>
+</ul>
+<h3>第二版：分析與比較</h3>
+<ul>
+<li>同豆歷次曲線疊圖、統計並列。</li>
+<li>匯出 Artisan 可開啟的檔案。</li>
+<li>杯測紀錄與養豆天數。</li>
+<li>藍牙溫濕度計、功率插座接入。</li>
+</ul>
+<h3>第三版：輔助判斷</h3>
+<ul>
+<li>爆裂密度曲線與一爆提示。</li>
+<li>依累積資料預估一爆時間與到達溫度時間。</li>
+</ul>
+
+<h2>7. 記錄項目</h2>
+<table>
+<tr><th style="width:16%">類別</th><th>項目</th><th style="width:22%">取得方式</th></tr>
+<tr><td>曲線</td><td>每秒溫度原始值、時間戳</td><td>自動</td></tr>
+<tr><td>事件</td><td>入豆、回溫點、下豆（時間與溫度）</td><td>入豆、下豆人工記錄，回溫點可事後分析</td></tr>
+<tr><td>事件</td><td>轉黃、一爆開始、一爆結束、二爆</td><td>實體鍵或螢幕按鈕</td></tr>
+<tr><td>操作</td><td>火力、風門每次調整的時間與刻度</td><td>手動刻度；整機功率另存</td></tr>
+<tr><td>場次</td><td>日期、當場第幾鍋、距上一鍋下豆的時間、入豆前最低溫與回溫速率</td><td>自動</td></tr>
+<tr><td>烘前</td><td>豆子、入豆重</td><td>烘前排程</td></tr>
+<tr><td>烘後</td><td>出豆重、外觀缺陷勾選、照片、備註</td><td>待補清單</td></tr>
+<tr><td>杯測</td><td>日期、養豆天數、分數、風味描述</td><td>事後補</td></tr>
+<tr><td>環境</td><td>探針冷機讀值、氣壓（手機感測器）</td><td>選配，預設關閉</td></tr>
+<tr><td>環境</td><td>整場溫濕度、電壓、加熱功率</td><td>選配硬體</td></tr>
+<tr><td>聲音</td><td>分段錄音，記錄音源模式及裝置是否支援未處理輸入</td><td>選配，預設關閉</td></tr>
+<tr><td>系統</td><td>終端版本、手機型號、取樣設定、資料格式版本</td><td>自動</td></tr>
+</table>
+<h3>生豆欄位（精簡）</h3>
+<p>品名、產地、處理法、購入日期、供應商、剩餘重量、備註。品種、海拔、產季選填。沒有量測儀器，不設水分與密度欄位。</p>
+
+<h2>8. 計算項目</h2>
+<table>
+<tr><th style="width:22%">項目</th><th>算法與設定</th></tr>
+<tr><td>升溫率</td><td>顯示時才計算，原始溫度照實存。預設 30 秒時間窗看趨勢（最小刻度每分鐘 0.2°C），可切 15 秒看細節（每分鐘 0.4°C）。不另加平滑</td></tr>
+<tr><td>三階段</td><td>脫水、梅納、發展：各段時間、溫升、平均升溫率、佔比</td></tr>
+<tr><td>發展時間比</td><td>一爆開始到下豆的時間佔總時間的比例</td></tr>
+<tr><td>曲線下面積</td><td>全程與各階段，基準溫度可設</td></tr>
+<tr><td>鍋間指標</td><td>最低溫、降到最低的時間、回升到入豆的時間與速率</td></tr>
+<tr><td>失重率</td><td>（入豆重 − 出豆重）÷ 入豆重</td></tr>
+<tr><td>與參考曲線的偏差</td><td>同一時間的溫差、到達同一溫度的時間差</td></tr>
+<tr><td>到達預估</td><td>依目前升溫趨勢推估到達指定溫度的時間</td></tr>
+</table>
+<div class="box warn">長檔在 67.3°C 峰值前未觀察到回落，峰值後分 15 次降至 65.8°C，無法據此判定控制器是否平滑。升溫率使用實際秒差，缺口後重新累積完整時間窗。一爆期間升溫率的細微驟降與反彈可能在機器端就被抹掉，需烘過幾場對照後才能確認。排氣溫、最高環境溫、能耗這類需要第二顆探針或功率讀值的項目，這台機器算不出來。</div>
+
+<h2>9. 存放與同步</h2>
+<div class="box info"><b>部署建議</b>　手機負責現場運算和交易。網頁候選測本機交易儲存，原生候選測 SQLite。電腦可選，NAS 存版本檔案。<a href="EL600-spec-v1.1.html#s08">直接連線、橋接及回執條件</a></div>
+<ul>
+<li>手機本機：全場使用一份本機資料庫，先測每秒提交，再比較五秒批次的效益與損失。人工事件立即提交。每鍋檔案於收場後從一致快照匯出。</li>
+<li>NAS 依場次及版本保存清單、連續曲線、事件、鍋次、豆單快照和帳本。逐鍋 CSV 與總表均從完整包衍生。</li>
+<li>原始資料只增不改；修正事件時間會保留原值。</li>
+<li>每筆有固定編號與時間戳，可重複同步而不產生重複資料。</li>
+</ul>
+<h3>豆單的長期維護</h3>
+<div class="box key"><b>原則：每一種資料只有一個地方能改。</b>豆款與採購在主檔維護，烘焙紀錄與用量由指定主手機產生。備機離線接手時建立待核銷紀錄，回家逐袋核對。</div>
+<table>
+<tr><th style="width:26%">設計</th><th>做法</th><th style="width:30%">解決的問題</th></tr>
+<tr><td>單一主檔</td><td>建議 NAS CSV。Google「最新豆」僅在另獲授權後才可改用</td><td>主檔離線時沿用有效快照</td></tr>
+<tr><td>終端只讀不寫</td><td>開場前在 Wi-Fi 下重新讀取整份豆單，存一份在手機供離線使用</td><td>機器旁沒網路也能選豆</td></tr>
+<tr><td>最小權限</td><td>只讀取授權範圍內的私有快照，不使用公開連結</td><td>舊手機不保存雲端權杖</td></tr>
+<tr><td>豆款、採購批次各有編號</td><td>同款再買另建批次，烘焙紀錄連到批號。備料袋另編號，排序不改袋號</td><td>改品名、調順序、插入列都不會連錯</td></tr>
+<tr><td>烘焙時存豆子快照</td><td>每鍋紀錄內附當時的豆子資料</td><td>日後試算表刪列或改內容，舊紀錄仍完整</td></tr>
+<tr><td>按批次記帳</td><td>實存 = 期初 + 後續入庫 ± 修正 − 入豆 − 耗損。可排 = 實存 − 已接受預留。從盤點餘額起帳時，舊鍋不再扣量</td><td>排鍋只預留，確認入豆才扣實存，重傳不重扣</td></tr>
+<tr><td>欄位對應可調整</td><td>以欄位名稱對應，對應表放在設定檔；不認得的欄位原樣保留</td><td>你增減欄位不需要改程式</td></tr>
+<tr><td>同步後顯示差異</td><td>列出新增、修改、消失的豆子；欄位名稱變動或缺編號時明確警告</td><td>出錯時當場發現，不會默默讀錯</td></tr>
+<tr><td>NAS 留歷次備份</td><td>每次同步把當時的豆單存一份到 NAS，附日期</td><td>可回溯，也不依賴 Google 永遠可用</td></tr>
+</table>
+<p>NAS 上既有的 CSV 定位待確認：如果是舊資料，就當唯讀的歷史檔匯入一次；如果你仍在更新它，就要決定以哪一邊為準，不能兩邊同時當主檔。</p>
+<h3>程式本身的可維護性</h3>
+<ul>
+<li>固定唯讀指令不可由一般設定或網路改寫。旋鈕刻度、豆單欄位及顯示偏好可版本化設定。</li>
+<li>每鍋檔案帶格式版本號；格式改版時舊檔可讀，並保留轉換程式。</li>
+<li>升溫率等衍生數值不存死，由原始溫度重算，日後換算法不影響舊資料。</li>
+<li>專案原始碼、建置指令、安裝檔都放 <code>D:\Develop\coffee\</code> 並備份到 NAS，換電腦可重建。</li>
+<li>終端內可匯出診斷紀錄，出問題時不需要重現現場。</li>
+</ul>
+
+<h2 id="workflow">10. 一場烘焙的操作流程</h2>
+<ol class="steps">
+<li><b>烘前，在桌上</b>：依批次、位置與可排量選豆，手機接收草稿後重新驗算，確認預留與袋號。終端自動檢查時間、電量、儲存空間。</li>
+<li><b>接上機器</b>：插入轉接頭，檢查權限並開場，第一筆有效回覆後顯示探針溫度。</li>
+<li><b>預熱</b>：畫面顯示溫度與回升速度，到達入豆溫度時提示。</li>
+<li><b>入豆</b>：預熱時核對袋號和實秤量，入豆當下長按確認。交易釋放預留並記實際用量，重量未定則待核銷。</li>
+<li><b>烘焙中</b>：看溫度、升溫率、階段比例與參考曲線；一爆用畫面按鍵或已驗證的實體鍵；調火力或風門時按對應按鈕。</li>
+<li><b>下豆</b>：人工下豆並長按確認後結束這一鍋，進入鍋間畫面，顯示下一鍋的豆與袋子編號。</li>
+<li><b>重複第 3 至 6 步</b>，直到清單烘完。</li>
+<li><b>全場結束</b>：長按結束並先封存，再依編號逐鍋輸入出豆重、勾選外觀、補備註。</li>
+<li><b>自動歸檔</b>　每鍋及收場後自動排傳，核對 NAS 版本與摘要。斷網不必等候，附件最後傳。</li>
+</ol>
+
+<section id="transfer">
+<h2>手動紀錄如何從一台設備交給另一台</h2>
+<p>本次可用的是獨立的<a href="EL600-handlog.html">離線手記</a>。它與排鍋試算、歷史曲線演練分開，尚未整合 Android、USB、正式豆單、庫存或 NAS 自動同步。即使三者都沒有，也能手動記一鍋。</p>
+<table><tr><th>時點</th><th>最少動作</th><th>核對與退路</th></tr>
+<tr><td>烘前</td><td>在預定使用的瀏覽器試記、重新開啟、下載備份並選回驗證。電腦排程可選。</td><td>排程草稿只有示範批號、袋號、計畫克數。手記不把計畫當實秤。裝置若無法下載或驗證，改用可保存的設備或紙本。</td></tr>
+<tr><td>機旁</td><td>親手完成入豆時按「記下已入豆」，一爆可略過，手動下豆時按「記下已下豆」。</td><td>時間是按鍵時刻。斷網不影響本機記事。誤按可撤回最近標記。別為了填表延誤機器操作。若漏按，補在備註，區分估計與實際按鍵時間。</td></tr>
+<tr><td>換機</td><td>優先在鍋間交接。原機保存補登、下載完整 JSON，傳到新機，選「驗證或接續」。</td><td>比對最後一鍋、下一袋、事件總數、兩機時間。原機停記。若兩邊已有不同事件，保留兩檔依批次、袋號與時刻人工核對。SHA-256 只能查出內容變化，不能證明來源。</td></tr>
+<tr><td>補登</td><td>按待補鍋次，加入實秤量、出豆重及杯測備註並保存。</td><td>原始按鍵與每次修正都在事件清單內。未記一爆或重量時保留空值。再次備份包含新補登。</td></tr>
+<tr><td>歸檔</td><td>把完整備份複製至 NAS 的 EL600/年份/日期/，從該位置選回檔案驗證，另留一份異地副本。</td><td>使用檔名的摘要區分版本，避免覆寫。確認最新補登與鍋數後才整理舊檔。每季用空白瀏覽器測還原，不以「已下載」代替可讀回。</td></tr></table>
+<p>手記會保留目前與前一次瀏覽器快照，無法解析目前資料時嘗試讀前版。儲存不足或偵測到另一分頁修改時，保留本頁記憶體並警告立即另存。兩版都在同一瀏覽器內，清除資料仍會一起消失。手記跨頁使用裝置時鐘，正式候選均須使用單調計時；校時、時區或換機偏差須人工核對。</p>
+</section><h2>11. 錄音與一爆偵測的定位</h2>
+<ul>
+<li>定位是輔助提示，不取代人工判定。</li>
+<li>做法是辨識短促寬頻的爆裂脈衝，不是先去噪再聽。</li>
+<li>輸出是每 10 秒的爆裂密度曲線，可看出開始、高峰與結束。</li>
+<li>最大困難是豆子撞擊圓孔滾筒的聲音同為脈衝，其次是濾煙器風扇噪音與麥克風距離。</li>
+<li>你按下的「一爆」時間是階段標記，單顆爆裂仍需抽聽標註，每場 8–10 鍋，累積很快。</li>
+<li>獲授權後先錄短段做頻譜分析，分得開才投入開發；分不開就改用貼近機身的外接麥克風再試，或放棄此功能。</li>
+</ul>
+
+<h2>12. 機器學習路線</h2>
+<table>
+<tr><th style="width:20%">累積鍋數</th><th>可做的事</th></tr>
+<tr><td>第 1 場起</td><td>參考曲線跟隨、同豆比較、鍋間一致性檢視</td></tr>
+<tr><td>約 50 鍋</td><td>鍋次與蓄熱對曲線的影響；操作與結果的對照</td></tr>
+<tr><td>約 100–200 鍋</td><td>一爆時間預估、到達溫度預估、一爆聲音模型</td></tr>
+<tr><td>持續累積</td><td>依豆種與目標風味建議操作</td></tr>
+</table>
+<p>上表鍋數是規劃估計，未驗證為模型所需樣本量。一年約 200–500 鍋。能否做到後面幾項，取決於火力與風門操作、出豆重、杯測分數這三類資料是否每鍋都有。</p>
+
+<h2>13. 驗證關卡與順序</h2>
+<p><a href="README.md">實施計畫 v1.1</a>　·　<a href="el600-diagnostics/acceptance-template.md">每輪驗收紀錄範本</a>　·　<a href="EL600-X-architecture.html#check">CSV 檢查工具</a></p>
+<table>
+<tr><th>階段</th><th>交付物</th><th>放行條件</th></tr>
+<tr><td>P0</td><td>網頁先驗，必要時試原生服務</td><td>先過模擬與單元測試。X 實接正常 10 分鐘 600 筆有效及 end，另測授權、拔插與背景。</td></tr>
+<tr><td>P1</td><td>穩定性與續航</td><td>至少兩輪三小時基準，各有 10,800 槽、至少 10,790 有效、無漏列、最長連續缺測 ≤2 秒，剩電 ≥30%。</td></tr>
+<tr><td>P2</td><td>離線單鍋紀錄</td><td>按鍵、曲線、保存、救援與程序重開測試。已提交事件零遺失。</td></tr>
+<tr><td>P3</td><td>豆單、排程與庫存</td><td>先一鍋，再實際連烘 8–10 鍋。核對袋號、調重與用量。</td></tr>
+<tr><td>P4</td><td>NAS 與換機</td><td>重傳不重扣，分歧不覆寫，空機還原核對一致。</td></tr>
+<tr><td>P5</td><td>分析與 Artisan</td><td>指定版本實際開檔核對曲線及標記。</td></tr>
+<tr><td>P6</td><td>選配感測</td><td>先測短段錄音、環境及整機功率的價值，逐項加入並重跑長測。</td></tr>
+</table>
+<p>尚未通過 P0。平台依實測淘汰，P1 至 P4 合格後才放行。無真實豆單及 NAS 時以隔離測試資料演練。</p>
+<h2>14. 風險</h2>
+<table>
+<tr><th style="width:34%">風險</th><th>對策</th></tr>
+<tr><td>CH340 相容晶片在 Android 上初始化失敗</td><td>P0 先驗證；先逐層診斷。電腦端已證實晶片設定成功後收發穩定</td></tr>
+<tr><td>烘焙中 USB 鬆脫</td><td>計時不停、自動重連、標記缺口</td></tr>
+<tr><td>手機久放後時鐘錯誤</td><td>提示校時，離線可標記日期待確認；鍋內計時使用單調時鐘</td></tr>
+<tr><td>手機過熱或沒電</td><td>延長線遠離熱源；低電量提前警告；兩支手機互為備機</td></tr>
+<tr><td>事後資料沒補</td><td>待補清單與提醒；未補的鍋次在分析時明確標示</td></tr>
+<tr><td>手機老化故障</td><td>核驗過的版本可還原。備機另驗，救援場次逐袋核銷。</td></tr>
+</table>
+
+<h2>15. 開發端待驗項目</h2>
+<p>依序確認 X 單線供電、背景採集、實體鍵與三小時長測。以測試副本驗證豆單映射、面板刻度及 NAS 自動讀回。選配功能不阻塞核心。不得改動原始報告或要求操作員每天搬檔。</p>
+<footer><a href="el600-diagnostics/EL600-檢測報告.html">機器實測</a>　<a href="EL600-spec-v1.1.html">完整規格 v1.1</a></footer>
+</main></body></html>

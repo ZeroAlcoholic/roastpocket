@@ -1,0 +1,236 @@
+// WebUSB CH340 transport with:
+// 1. Single connecting mutex (no racing open/close between connect events & manual click)
+// 2. Single persistent RX reader loop (prevents overlapping transferIn promises on timeout)
+// 3. Final buffer parse check after deadline (prevents false timeout under Chrome timer throttling)
+
+import { CH340_VENDOR_ID, CH340_PRODUCT_ID, initCh340 } from './ch340.js';
+import { fixedQuery, expectedReplyLength, parseReply } from './modbus.js';
+
+export async function awaitReply({ getBytes, getLastRxAt, isDisconnected, deadlineMs, now = () => performance.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  while (!isDisconnected()) {
+    const cur = getBytes();
+    if (cur.length >= 2 && cur.length >= expectedReplyLength(cur)) {
+      return { bytes: cur, lastRxAt: getLastRxAt(), disconnected: false };
+    }
+    const left = deadlineMs - now();
+    if (left <= 0) break;
+    await sleep(Math.min(12, Math.max(1, left)));
+  }
+  // Always inspect buffer one final time after exiting the deadline loop.
+  const finalBytes = getBytes();
+  return { bytes: finalBytes, lastRxAt: getLastRxAt(), disconnected: isDisconnected() };
+}
+
+export class El600UsbClient {
+  constructor({ onStatus, onDisconnect } = {}) {
+    this.onStatus = onStatus || (() => {});
+    this.onDisconnect = onDisconnect || (() => {});
+    this.device = null;
+    this.interfaceNumber = null;
+    this.inEp = null;
+    this.outEp = null;
+    this.connecting = false;
+    this.connected = false;
+    this.inFlight = false;
+    this.initInfo = null;
+    this._rxBuf = [];
+    this._lastRxAt = 0;
+    this._rxGen = 0;
+    this._boundDisconnect = (ev) => {
+      if (this.device && ev.device === this.device) {
+        this._handleLost('USB 已拔除');
+      }
+    };
+    if (typeof navigator !== 'undefined' && navigator.usb) {
+      navigator.usb.addEventListener('disconnect', this._boundDisconnect);
+    }
+  }
+
+  static isSupported() {
+    return typeof navigator !== 'undefined' && !!navigator.usb;
+  }
+
+  async connectInteractive() {
+    if (!El600UsbClient.isSupported()) {
+      throw new Error('此瀏覽器不支援 WebUSB，請使用 Chrome 101+');
+    }
+    const dev = await navigator.usb.requestDevice({
+      filters: [{ vendorId: CH340_VENDOR_ID, productId: CH340_PRODUCT_ID }]
+    });
+    return this._openDevice(dev);
+  }
+
+  async tryAutoReconnect() {
+    if (!El600UsbClient.isSupported() || this.connected || this.connecting) return false;
+    const devices = await navigator.usb.getDevices();
+    const match = devices.find((d) => d.vendorId === CH340_VENDOR_ID && d.productId === CH340_PRODUCT_ID);
+    if (!match) return false;
+    await this._openDevice(match);
+    return true;
+  }
+
+  async _openDevice(dev) {
+    if (this.connecting) return null;
+    this.connecting = true;
+    try {
+      await this.close();
+      await dev.open();
+      if (!dev.configuration) {
+        await dev.selectConfiguration(1);
+      }
+      let chosenIf = null;
+      let inEp = null;
+      let outEp = null;
+      for (const iface of dev.configuration.interfaces) {
+        for (const alt of iface.alternates) {
+          if (alt.interfaceClass !== 0xff) continue;
+          let candidateIn = null;
+          let candidateOut = null;
+          for (const ep of alt.endpoints) {
+            if (ep.type !== 'bulk') continue;
+            if (ep.direction === 'in') candidateIn = ep.endpointNumber;
+            else if (ep.direction === 'out') candidateOut = ep.endpointNumber;
+          }
+          if (candidateIn !== null && candidateOut !== null) {
+            chosenIf = { num: iface.interfaceNumber, alt: alt.alternateSetting };
+            inEp = candidateIn;
+            outEp = candidateOut;
+            break;
+          }
+        }
+        if (chosenIf) break;
+      }
+      if (!chosenIf) throw new Error('找不到 CH340 串列端點');
+
+      await dev.claimInterface(chosenIf.num);
+      if (chosenIf.alt !== 0) {
+        await dev.selectAlternateInterface(chosenIf.num, chosenIf.alt);
+      }
+      const info = await initCh340(dev);
+
+      this.device = dev;
+      this.interfaceNumber = chosenIf.num;
+      this.inEp = inEp;
+      this.outEp = outEp;
+      this.initInfo = {
+        ...info,
+        productName: dev.productName || '',
+        serialNumber: dev.serialNumber || ''
+      };
+      this._rxBuf = [];
+      this.connected = true;
+      const gen = ++this._rxGen;
+      this._startRxLoop(dev, inEp, gen);
+      this.onStatus('已連線 CH340', this.initInfo);
+      return this.initInfo;
+    } catch (err) {
+      await this.close();
+      throw err;
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  _startRxLoop(dev, inEp, gen) {
+    (async () => {
+      while (this._rxGen === gen && this.device === dev && this.connected) {
+        try {
+          const res = await dev.transferIn(inEp, 64);
+          if (this._rxGen !== gen) break;
+          if (res.status === 'ok' && res.data && res.data.byteLength > 0) {
+            const chunk = new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength);
+            this._lastRxAt = performance.now();
+            for (let i = 0; i < chunk.length; i++) {
+              if (this._rxBuf.length < 64) this._rxBuf.push(chunk[i]);
+            }
+          } else if (res.status === 'stall') {
+            await dev.clearHalt('in', inEp);
+          }
+        } catch (_err) {
+          if (this._rxGen === gen && this.connected) {
+            this._handleLost('USB 讀取中斷');
+          }
+          break;
+        }
+      }
+    })();
+  }
+
+  async queryOnce(timeoutMs = 400) {
+    if (!this.connected || !this.device) {
+      return { status: 'no_device', raw257: null, tempC: null, rttMs: null, reason: '未連線' };
+    }
+    if (this.inFlight) {
+      return { status: 'missed', raw257: null, tempC: null, rttMs: null, reason: '前筆尚未結束' };
+    }
+    this.inFlight = true;
+    try {
+      // Discard any stale/late bytes before transmitting a fresh read.
+      this._rxBuf.length = 0;
+      const sentAt = performance.now();
+      const out = await this.device.transferOut(this.outEp, fixedQuery());
+      if (out.status !== 'ok') {
+        throw new Error(`送出失敗(${out.status})`);
+      }
+      const { bytes, lastRxAt, disconnected } = await awaitReply({
+        getBytes: () => new Uint8Array(this._rxBuf),
+        getLastRxAt: () => this._lastRxAt,
+        isDisconnected: () => !this.connected,
+        deadlineMs: sentAt + timeoutMs
+      });
+      if (disconnected) {
+        return { status: 'no_device', raw257: null, tempC: null, rttMs: null, reason: '連線中斷' };
+      }
+      const parsed = parseReply(bytes);
+      const rttMs = parsed.status === 'ok' && lastRxAt >= sentAt
+        ? Math.round(lastRxAt - sentAt)
+        : null;
+      // Clear consumed bytes.
+      this._rxBuf.length = 0;
+      return { ...parsed, rttMs };
+    } catch (err) {
+      this._handleLost(err.message || 'USB 傳輸失敗');
+      return { status: 'write_fail', raw257: null, tempC: null, rttMs: null, reason: err.message || '傳輸失敗' };
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  _handleLost(reason) {
+    const wasConnected = this.connected;
+    this.connected = false;
+    this._rxGen++;
+    const dev = this.device;
+    this.device = null;
+    this.interfaceNumber = null;
+    this.inEp = null;
+    this.outEp = null;
+    this._rxBuf = [];
+    if (dev) {
+      dev.close().catch(() => {});
+    }
+    if (wasConnected) {
+      this.onDisconnect(reason);
+    }
+  }
+
+  async close() {
+    this._rxGen++;
+    this.connected = false;
+    const dev = this.device;
+    const ifNum = this.interfaceNumber;
+    this.device = null;
+    this.interfaceNumber = null;
+    this.inEp = null;
+    this.outEp = null;
+    this._rxBuf = [];
+    if (dev) {
+      try {
+        if (ifNum !== null) await dev.releaseInterface(ifNum);
+      } catch (_e) {}
+      try {
+        await dev.close();
+      } catch (_e) {}
+    }
+  }
+}

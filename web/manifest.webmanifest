@@ -1,0 +1,9 @@
+{
+  "name": "EL600 烘焙紀錄終端",
+  "short_name": "EL600",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07120e",
+  "theme_color": "#07120e"
+}

@@ -1,0 +1,20 @@
+{
+  "slots": 120,
+  "ok": 120,
+  "maxGapSeconds": 0,
+  "byStatus": {
+    "ok": 120
+  },
+  "verdict": "合格",
+  "disconnects": [],
+  "reconnects": [],
+  "batteryStart": 83,
+  "batteryEnd": 82,
+  "device": {
+    "id": "1a86:7523",
+    "serial": "",
+    "product": "USB2.0-Ser!",
+    "chrome": "Chrome/101.0.0.0"
+  },
+  "testSeconds": 120
+}

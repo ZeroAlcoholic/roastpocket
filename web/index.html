@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#07120e">
+  <title>EL600 烘焙紀錄終端</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="top-left">
+        <span id="usbPill" class="pill off">未連線</span>
+        <button id="btnConnect" class="btn-sm primary" type="button">連 EL600</button>
+      </div>
+      <div class="top-right">
+        <span id="savedText" class="meta">未開場</span>
+        <span id="batText" class="meta">--%</span>
+        <button id="btnSettings" class="btn-sm" type="button">設定<span id="outboxBadge" class="badge hidden">0</span></button>
+      </div>
+    </header>
+
+    <div id="simBanner" class="banner warn hidden">模擬訊號演練模式（非實機數據）</div>
+    <div id="alertBanner" class="banner err hidden"></div>
+
+    <main class="stage">
+      <section class="hero">
+        <div class="bt-wrap">
+          <div class="bt-label" id="btLabel">機器溫度 BT</div>
+          <div class="bt-val" id="btVal">---.-<span class="unit">°C</span></div>
+          <div class="bt-sub" id="btSub">尚未收到有效讀值</div>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <span class="m-label" id="timerLabel">場次時間</span>
+            <span class="m-val mono" id="timerVal">00:00</span>
+          </div>
+          <div class="metric">
+            <span class="m-label">升溫率 30s OLS</span>
+            <span class="m-val mono gold" id="rorVal">--.-</span>
+          </div>
+        </div>
+        <div class="coach" id="coachBar">按「開始場次」或接上 EL600 後開始記錄</div>
+      </section>
+
+      <section class="chart-box">
+        <canvas id="curveCanvas" width="600" height="160" aria-label="溫度曲線"></canvas>
+      </section>
+
+      <section class="bean-bar">
+        <select id="beanSelect" aria-label="選擇豆款">
+          <option value="">臨時豆（未指定）</option>
+        </select>
+        <input id="inGram" type="number" inputmode="numeric" min="0" max="2000" step="10" value="400" aria-label="入豆克數">
+        <span class="g-unit">g</span>
+        <button id="btnNotchToggle" class="btn-sm" type="button">火力/風門</button>
+      </section>
+
+      <section id="notchPanel" class="notch-panel hidden">
+        <div class="notch-row">
+          <span class="notch-lbl">火力</span>
+          <button class="notch-btn" data-kind="heat" data-val="1" type="button">1</button>
+          <button class="notch-btn" data-kind="heat" data-val="2" type="button">2</button>
+          <button class="notch-btn" data-kind="heat" data-val="3" type="button">3</button>
+          <button class="notch-btn" data-kind="heat" data-val="4" type="button">4</button>
+          <button class="notch-btn" data-kind="heat" data-val="5" type="button">5</button>
+        </div>
+        <div class="notch-row">
+          <span class="notch-lbl">風門</span>
+          <button class="notch-btn" data-kind="air" data-val="1" type="button">1</button>
+          <button class="notch-btn" data-kind="air" data-val="2" type="button">2</button>
+          <button class="notch-btn" data-kind="air" data-val="3" type="button">3</button>
+          <button class="notch-btn" data-kind="air" data-val="4" type="button">4</button>
+          <button class="notch-btn" data-kind="air" data-val="5" type="button">5</button>
+        </div>
+      </section>
+
+      <section id="startBar" class="start-bar">
+        <button id="btnStartSession" class="act-btn teal full" type="button">開始新場次（1 Hz 採集）</button>
+      </section>
+
+      <section id="controls" class="controls hidden">
+        <button id="btnYellow" class="act-btn slate" type="button">轉黃</button>
+        <button id="btnCrack" class="act-btn teal" type="button">一爆</button>
+        <button id="btnCharge" class="act-btn green hold" type="button">已入豆 · 長按</button>
+        <button id="btnDrop" class="act-btn rust hold" type="button">已下豆 · 長按</button>
+        <button id="btnUndo" class="act-btn slate" type="button">撤回</button>
+        <button id="btnEnd" class="act-btn danger hold" type="button">結束場次 · 長按</button>
+      </section>
+
+      <div id="statusLog" class="status-msg">就緒。人手操作機器，軟體只讀溫度與記錄按鍵時刻。</div>
+    </main>
+  </div>
+
+  <div id="drawerBackdrop" class="backdrop hidden"></div>
+  <aside id="drawer" class="drawer hidden" aria-label="設定與同步">
+    <div class="drawer-head">
+      <h2>設定與 Google Drive 連動</h2>
+      <button id="btnCloseDrawer" class="btn-sm" type="button">關閉</button>
+    </div>
+
+    <div class="card">
+      <h3>1. Google Apps Script 連動設定</h3>
+      <label class="field">
+        <span>Web App 網址（/exec）</span>
+        <input id="cfgUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>專屬金鑰（SECRET）</span>
+        <input id="cfgSecret" type="password" placeholder="貼上於 Apps Script 設定的金鑰" autocomplete="off">
+      </label>
+      <div class="row-btns">
+        <button id="btnSaveCfg" class="btn-sm primary" type="button">儲存設定</button>
+        <button id="btnTestDrive" class="btn-sm" type="button">測試 Drive 連線與寫入</button>
+        <button id="btnPullCatalog" class="btn-sm" type="button">更新最新豆單</button>
+      </div>
+      <pre id="driveDiag" class="diag">尚未測試。設定僅存於本機瀏覽器，不會上傳至 GitHub。</pre>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>2. 場次上傳佇列（Outbox）</h3>
+        <button id="btnSyncAll" class="btn-sm primary" type="button">立即全部同步</button>
+      </div>
+      <div id="outboxList" class="outbox-list">目前沒有已封存場次。</div>
+    </div>
+
+    <div class="card">
+      <h3>3. 系統狀態與演練工具</h3>
+      <div id="sysInfo" class="sys-info">檢查中…</div>
+      <div class="row-btns">
+        <button id="btnToggleSim" class="btn-sm" type="button">開啟模擬訊號演練</button>
+        <button id="btnDownloadActive" class="btn-sm" type="button">匯出目前場次備份</button>
+      </div>
+    </div>
+  </aside>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

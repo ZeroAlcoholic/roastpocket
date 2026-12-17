@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EL600 · 手動烘焙紀錄</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:18px 16px 65px;max-width:780px;color:#193a32;background:#f4f4ed;font:16px/1.6 system-ui,"Microsoft JhengHei",sans-serif}header,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{padding-bottom:12px;border-bottom:1px solid #c7d4ca}a{color:#166149}h1,h2,p{margin:0}h1{font-size:25px}h2{font-size:19px}small,.muted{font-size:14px;color:#49645a}section,details{background:#fffefa;border:1px solid #d4dfd6;border-radius:15px;padding:16px;margin:14px 0}button,input,textarea,select{font:inherit;color:inherit;border:1px solid #a7bcb1;background:white;border-radius:10px;min-height:49px;padding:10px;max-width:100%}button,summary,select{cursor:pointer}input,textarea{width:100%}label{display:block;margin:9px 0}.fields{display:grid;grid-template-columns:1.6fr 1fr;gap:10px}.actions{margin:12px 0}.actions button{flex:1;min-width:125px}button:focus-visible,summary:focus-visible,input:focus,textarea:focus{outline:3px solid #d6a146}button:disabled{opacity:.44;cursor:default}.main{background:#12523e;color:white;font-weight:700;font-size:19px;min-height:62px}.stop{background:#81431f;color:white;font-weight:700;min-height:62px}#timer{font:600 clamp(38px,9vw,58px) monospace;letter-spacing:-2px}#health{margin:12px 0;padding:10px 13px;background:#dfebdf;border-radius:10px;font-weight:600}#health.bad,.warn{background:#ffebd1;color:#80320d}.warn{padding:10px;border-radius:10px}#message{position:sticky;top:6px;background:#183f36;color:white;padding:10px;border-radius:8px;z-index:2}#message:empty{display:none}summary{font-weight:600;padding:6px 0;min-height:44px}details details{padding:8px;margin:8px 0}#history details{margin:8px 0}#history summary{overflow-wrap:anywhere}#log{font-variant-numeric:tabular-nums}#log span{display:block}#current{overflow-wrap:anywhere}#handoff{scroll-margin-top:50px}[hidden]{display:none!important}footer{margin-top:20px}button:hover:enabled{box-shadow:0 0 0 2px #8fbbaa}#stamp{font-size:14px}#manual{padding-top:12px}
+</style></head><body>
+<header><b>EL600　／　機旁手記</b><a href="#handoff" id="openBackup">備份與換機 ↓</a></header>
+<p id="manual">請親手操作機器，完成動作時按鍵記下時間。此頁不連機、不測溫、不控制機器，也不扣庫存。</p>
+<div id="health" role="status"></div><div id="message" role="alert"></div>
+<section id="work">
+<div class="row"><h1 id="current">直接記一鍋</h1><span id="stamp"></span></div>
+<div id="prepare">
+<div id="choice" hidden><label>依袋號選擇待烘豆<select id="planned"></select></label></div>
+<div class="fields"><label>豆名或袋號<input id="name" maxlength="90" placeholder="可後補"></label><label>實秤入豆 g<input id="weight" type="number" min="0.1" step="0.1" inputmode="decimal" placeholder="可後補"></label></div>
+<small id="expected"></small>
+<div class="actions"><button id="charge" class="main">記下已入豆</button></div>
+</div>
+<div id="active" hidden>
+<div id="timer">00:00</div><div id="log"></div>
+<div class="actions"><button id="crack" class="main">記下一爆</button><button id="drop" class="stop">記下已下豆</button></div>
+<small>一爆可略過。按鍵後立即記時，無須填表。</small>
+</div>
+<div class="row"><small id="recent"></small><button id="undo" hidden>撤回誤按</button></div>
+</section>
+<div class="row"><h2 id="total">鍋次紀錄</h2><button id="loadPlan">讀取排鍋草稿</button></div>
+<input id="planFile" type="file" accept=".json,application/json" hidden>
+<small id="planInfo">可選用排鍋頁的示範草稿，計畫克數只供核對。</small>
+<div id="history"></div>
+<details id="handoff"><summary>完整備份、驗證與換機</summary>
+<p>先在原機下載完整紀錄，傳到另一台裝置或 NAS，再從實際存放位置選回檔案驗證。確認另一台已接手後，原機停止記錄。兩機各自編輯會形成分歧。</p>
+<div class="actions"><button id="backup" class="main">下載完整備份</button><button id="restore">驗證或接續</button></div>
+<input id="backupFile" type="file" accept=".json,application/json" hidden>
+<p id="capability" class="muted"></p><p id="verified" role="status"></p>
+<small>包含排程、手動事件、誤按撤回與歷次補登。檔案未加密，請存放在私人位置。校驗只檢查檔案完整性。此頁依賴瀏覽器本機儲存，清除網站資料、換瀏覽器或移動 HTML 都可能使紀錄無法存取。每場請另存一份。</small>
+</details>
+<footer><a href="EL600-planner.html">選豆與排鍋</a>　·　<a href="EL600-replay.html">曲線演練</a>　·　<a href="EL600-手機直連烘焙紀錄-規劃書.html">系統規劃書</a></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const format='el600-handlog-v1',key=format,spare=key+'-previous';
+const empty=()=>({format,events:[]});
+const ok=(test,msg='紀錄格式不符')=>{if(!test)throw Error(msg)};
+const text=(v,n)=>typeof v==='string'&&v.length<=n;
+const grams=v=>v===null||Number.isFinite(v)&&v>0&&v<=100000;
+function planRows(rows){
+ ok(Array.isArray(rows)&&rows.length<=20,'排程格式錯誤');
+ const seen=new Set();
+ for(const r of rows){
+  ok(Number.isSafeInteger(r.bag)&&r.bag>0&&r.bag<1000000&&!seen.has(r.bag)&&
+   typeof r.id==='string'&&/^[A-Z][0-9]{2}$/.test(r.id)&&Number.isInteger(r.g)&&r.g>=200&&r.g<=600,'請核對批號、重量及重複袋號');
+  seen.add(r.bag)
+ }
+ return rows
+}
+function project(doc){
+ ok(doc.format===format&&Array.isArray(doc.events),'請選完整手記備份');
+ const batches=[],seen=new Set();
+ let plan=[],live=null,last=null;
+ for(const e of doc.events){
+  ok(typeof e.id==='string'&&/^[a-f0-9]{32}$/.test(e.id)&&!seen.has(e.id)&&Number.isSafeInteger(e.at)&&e.at>0&&e.at<8640000000000000);
+  seen.add(e.id);
+  if(e.type==='plan'){
+   ok(!live,'烘焙中保留原排程');plan=planRows(e.rows).map(r=>({...r}));last=null
+  }else if(e.type==='charge'){
+   ok(!live&&text(e.name,90)&&grams(e.input),'已有進行中的鍋次或重量無效');
+   const index=plan.findIndex(r=>r.bag===e.bag);
+   ok(e.bag===null||index>=0,'這袋已記錄或不在排程內');
+   live={id:e.id,name:e.name,input:e.input,charge:e.at,crack:null,drop:null,output:null,note:'',index,planned:index<0?null:plan.splice(index,1)[0]};
+   batches.push(live);last=e
+  }else if(e.type==='crack'||e.type==='drop'){
+   ok(live&&live.id===e.batch&&live[e.type]===null,'重複標記或鍋次不符');
+   live[e.type]=e.at;if(e.type==='drop')live=null;last=e
+  }else if(e.type==='undo'){
+   ok(last&&e.target===last.id,'無法撤回這個事件');
+   const r=batches[batches.length-1];
+   if(last.type==='charge'){
+    batches.pop();if(r.planned)plan.splice(r.index,0,r.planned);live=null
+   }else{r[last.type]=null;live=r}
+   last=null
+  }else if(e.type==='review'){
+   const r=batches.find(b=>b.id===e.batch);
+   ok(r&&r.drop&&text(e.name,90)&&text(e.note,1200)&&grams(e.input)&&grams(e.output),'請檢查重量與備註');
+   Object.assign(r,{name:e.name,input:e.input,output:e.output,note:e.note});
+  }else throw Error('未知事件，請更新手記版本')
+ }
+ return {batches,live,last,plan}
+}
+function extend(doc,e){
+ const next={format,events:[...doc.events,e]};
+ project(next);return next
+}
+function compare(local,remote){
+ project(remote);
+ const a=local.events,b=remote.events;
+ for(let i=0;i<Math.min(a.length,b.length);i++)
+  ok(JSON.stringify(a[i])===JSON.stringify(b[i]),'兩份紀錄已分歧，保留原機內容。請分別備份並逐袋核對。');
+ return Math.sign(b.length-a.length)
+}
+async function digest(doc){
+ ok(globalThis.crypto?.subtle,'此瀏覽器無法驗證 SHA-256，請改用支援的安全環境');
+ const bytes=new TextEncoder().encode(JSON.stringify(doc));
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('')
+}
+async function pack(doc){return {doc,sha256:await digest(doc)}}
+async function unpack(data){
+ ok(data.doc&&data.sha256===await digest(data.doc),'檔案不完整或校驗失敗，未更動現有紀錄');
+ project(data.doc);return data.doc
+}
+function readLocal(storage){
+ const raw=storage.getItem(key),old=storage.getItem(spare);
+ for(const item of [raw,old]){
+  if(!item)continue;
+  try{const doc=JSON.parse(item);project(doc);return {raw,doc,recovered:item!==raw}}catch{}
+ }
+ ok(raw===null&&old===null,'本機紀錄損壞，請從備份接續');
+ return {doc:empty(),raw,recovered:false}
+}
+function persist(storage,base,doc,recovered){
+ const raw=JSON.stringify(doc);
+ ok(storage.getItem(key)===base,'另一分頁已更新，請勿同時記錄。先備份本頁再核對。');
+ if(base&&!recovered)storage.setItem(spare,base);
+ storage.setItem(key,raw);
+ ok(storage.getItem(key)===raw,'回讀失敗');return raw
+}
+let lastMark=0;
+let doc=empty(),base=null,recovered=false,view,volatile=false,lastExport='',drafts=new Map();
+const time=t=>new Date(t).toLocaleTimeString('zh-TW',{hour12:false});
+const duration=ms=>ms<0||ms>86400000?'時間待核對':[Math.floor(ms/60000),Math.floor(ms/1000)%60].map(x=>String(x).padStart(2,'0')).join(':');
+const escapeHtml=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const number=v=>v===''?null:Number(v);
+const label=r=>'袋 '+r.bag+' · '+r.id;
+const uid=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+function alertUser(msg){$('message').textContent=msg}
+function health(){
+ $('health').className=volatile||recovered?'bad':'';
+ $('health').textContent=(volatile?'只在記憶體，請立即備份，勿關頁':recovered?'已找回前一版，請核對最後一次動作':'本頁暫存')+' · '+doc.events.length+' 筆事件'+(doc.events.length&&lastExport!==JSON.stringify(doc)?' · 待驗證備份':'')+(drafts.size?' · 補登尚未保存':'')
+}
+function save(next,refresh=true){
+ project(next);
+ alertUser('');
+ try{
+  if(!volatile){base=persist(localStorage,base,next,recovered);recovered=false}
+ }catch(err){volatile=true;alertUser(err.message+'。新紀錄仍留在此頁，請立即下載備份。')}
+ doc=next;$('verified').textContent='';
+ if(refresh)render();else{view=project(doc);health()}
+}
+function commitReviews(){
+ if(!drafts.size)return;
+ try{
+  let next=doc;
+  const saved=[];
+  for(const [id,d] of drafts){
+   const batch=view.batches.find(r=>r.id===id);
+   const input=number(d.input),output=number(d.output);
+   if(d.invalid||!batch?.drop||!grams(input)||!grams(output)||input&&output&&output>=input)continue;
+   if(batch.name!==d.name||batch.note!==d.note||batch.input!==input||batch.output!==output)
+    next=extend(next,{type:'review',at:Date.now(),id:uid(),batch:id,name:d.name,note:d.note,input,output});
+   saved.push(id)
+  }
+  if(next!==doc)save(next,false);
+  for(const id of saved)drafts.delete(id);
+  health();
+  if(drafts.size)alertUser('有重量待核對，其他補登已記錄。')
+ }catch(err){alertUser(err.message)}
+}
+function marked(e,action){
+ const now=Date.now();
+ if(e&&now>=lastMark&&now-lastMark<750){alertUser('已忽略相鄰連點，請核對最後紀錄。');return}
+ if(record(action))lastMark=now
+}
+function record(e){
+ try{save(extend(doc,{at:Date.now(),id:uid(),...e}));return true}
+ catch(err){alertUser(err.message);return false}
+}
+function tick(){
+ if(view.live)$('timer').textContent=duration(Date.now()-view.live.charge)
+}
+function choose(){
+ const r=view.plan.find(r=>r.bag===Number($('planned').value));
+ $('name').value=r?label(r):'';
+ $('weight').value='';
+ $('expected').textContent=r?'計畫 '+r.g+' g · 未實秤可留空，不會自動填入。':'未排程也能記錄。'
+}
+function render(){
+ view=project(doc);health();
+ const {live,plan,batches,last}=view;
+ $('current').textContent=live?'記錄中 · '+(live.name||'第 '+batches.length+' 鍋'):'第 '+(batches.length+1)+' 鍋';
+ $('prepare').hidden=!!live;$('active').hidden=!live;
+ $('loadPlan').disabled=!!live;$('choice').hidden=!plan.length;
+ $('planned').innerHTML=plan.map(r=>'<option value="'+r.bag+'">'+label(r)+' · '+r.g+' g</option>').join('')+'<option value="">臨時加烘</option>';
+ $('planned').value=plan.length?String(plan[0].bag):'';
+ choose();
+ $('stamp').textContent=live?(live.input===null?'入豆重待補':live.input+' g'):'';
+ $('planInfo').textContent=plan.length?'待烘 '+plan.length+' 袋 · 下一袋 '+label(plan[0]):'可選用排鍋頁的示範草稿，計畫克數只供核對。';
+ $('recent').textContent=last?time(last.at)+' 已記'+({charge:'入豆',crack:'一爆',drop:'下豆'})[last.type]:'';
+ $('undo').hidden=!last;
+ if(live){
+  $('crack').disabled=!!live.crack;
+  $('log').textContent='入豆 '+time(live.charge)+(live.crack?'　一爆 '+time(live.crack):'');
+  tick()
+ }
+ const ended=batches.filter(r=>r.drop).reverse();
+ $('total').textContent='已下豆 '+ended.length+' 鍋 · 待補 '+ended.filter(r=>!r.name||!r.input||!r.output).length;
+ $('history').innerHTML=ended.map(r=>{
+  const d=drafts.get(r.id)||r;
+  const loss=r.input&&r.output?' · 失重 '+((1-r.output/r.input)*100).toFixed(1)+'%':'';
+  const missing=[!r.name?'豆名':'',!r.input?'入豆重':'',!r.output?'出豆重':''].filter(Boolean);
+  return `<details ${drafts.has(r.id)?'open':''}><summary>${escapeHtml(r.name||'未命名')} · ${new Date(r.charge).toLocaleDateString()} · ${duration(r.drop-r.charge)}${loss}<br><small>${missing.length?'待補 '+missing.join('、'):'已補齊重量'}${drafts.has(r.id)?' · 尚未保存':''}</small></summary>
+  <p>入豆 ${time(r.charge)} · 一爆 ${r.crack?time(r.crack):'未標記'} · 下豆 ${time(r.drop)}</p>
+  <form data-batch="${r.id}">
+  <label>豆名或袋號<input name="bean" maxlength="90" value="${escapeHtml(d.name)}"></label>
+  <div class="fields"><label>入豆 g<input name="input" type="number" step="any" min="0.01" value="${escapeHtml(d.input??'')}"></label><label>出豆 g<input name="output" type="number" step="any" min="0.01" value="${escapeHtml(d.output??'')}"></label></div>
+  <label>備註、火力風門或杯測<textarea name="note" maxlength="1200">${escapeHtml(d.note)}</textarea></label>
+  <button type="submit">完成補登</button> <small>離開這鍋自動保存</small></form></details>`
+ }).join('');
+}
+function fields(f){
+ const a=f.elements;
+ return {name:a.bean.value.trim(),input:a.input.value,output:a.output.value,note:a.note.value}
+}
+$('history').oninput=e=>{
+ const f=e.target.form;if(!f)return;
+ const values=fields(f);
+ values.invalid=!!(f.elements.input.validity?.badInput||f.elements.output.validity?.badInput);
+ drafts.set(f.dataset.batch,values);health()
+};
+function leaveReview(e){
+ const f=e.target.form;
+ if(!f||f.contains(e.relatedTarget)||!drafts.has(f.dataset.batch))return;
+ commitReviews();
+ if(!drafts.has(f.dataset.batch)){
+  const b=view.batches.find(r=>r.id===f.dataset.batch);
+  const detail=f.closest('details');
+  const loss=b.input&&b.output?' · 失重 '+((1-b.output/b.input)*100).toFixed(1)+'%':'';
+  detail.querySelector('summary').textContent=(b.name||'未命名')+' · '+new Date(b.charge).toLocaleDateString()+' · '+duration(b.drop-b.charge)+loss+(!b.name||!b.input||!b.output?' · 待補':' · 已補齊');
+  const done=view.batches.filter(r=>r.drop);
+  $('total').textContent='已下豆 '+done.length+' 鍋 · 待補 '+done.filter(r=>!r.name||!r.input||!r.output).length;
+ }
+};
+$('history').addEventListener?.('focusout',leaveReview);
+document.onvisibilitychange=()=>{if(document.hidden)commitReviews()};
+window.onpagehide=commitReviews;
+$('history').onsubmit=e=>{
+ e.preventDefault();const f=e.target,id=f.dataset.batch,d=fields(f);
+ const input=number(d.input),output=number(d.output);
+ if(input&&output&&output>=input&&!confirm('出豆重不低於入豆重，仍要記錄嗎？'))return;
+ const before=[$('planned').value,$('name').value,$('weight').value,$('expected').textContent];
+ drafts.delete(id);
+ if(!record({type:'review',batch:id,...d,input,output}))drafts.set(id,d);
+ else{
+  [$('planned').value,$('name').value,$('weight').value,$('expected').textContent]=before;
+  alertUser('補登已記錄，原始按鍵時間保留。')
+ }
+};
+$('planned').onchange=choose;
+$('charge').onclick=e=>{
+ if(view.live)return;
+ const input=number($('weight').value),bag=Number($('planned').value)||null;
+ marked(e,{type:'charge',input:grams(input)?input:null,name:$('name').value.trim(),bag});
+ if(view.live&&!grams(input))alertUser('入豆時間已記，重量無效，請稍後補登。')
+};
+for(const type of ['crack','drop'])$(type).onclick=e=>{
+ if(view.live)marked(e,{type,batch:view.live.id})
+};
+$('undo').onclick=()=>{
+ if(view.last&&(view.last.type==='crack'||confirm('只撤回最後一筆按鍵紀錄，不影響機器。確定是誤按？')))record({type:'undo',target:view.last.id})
+};
+$('loadPlan').onclick=()=>$('planFile').click();
+$('planFile').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{
+  ok(f.size<=50000,'草稿過大');const data=JSON.parse(await f.text());
+  ok(data.format==='EL600-demo-1','請選排鍋頁匯出的草稿');
+  const rows=planRows(data.queue);
+  ok(!view.live,'這鍋結束後再載入');
+  ok(!doc.events.some(e=>e.type==='plan'&&e.rows.length===rows.length&&e.rows.every(a=>rows.some(b=>b.bag===a.bag&&b.id===a.id&&b.g===a.g))),'這份排程已讀取，換機請使用完整備份');
+  if(confirm('讀取示範排程 '+rows.length+' 袋，取代待烘清單與備料輸入？已記錄的鍋次全部保留。'))record({type:'plan',rows})
+ }catch(err){alertUser(err.message)}
+};
+$('backup').onclick=async()=>{
+ try{
+  commitReviews();
+  ok(!drafts.size,'請核對異常重量，再下載完整備份');
+  const snapshot=doc,packet=await pack(snapshot);
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(packet)],{type:'application/json'}));
+  a.download='EL600-'+new Date().toISOString().slice(0,10)+'-'+packet.sha256.slice(0,12)+'.json';
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  health();
+  $('verified').textContent='已請求下載 '+snapshot.events.length+' 筆。請選回檔案驗證，確認存放成功。'
+ }catch(err){alertUser(err.message)}
+};
+$('restore').onclick=()=>$('backupFile').click();
+$('backupFile').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return;
+ try{
+  ok(f.size<=20000000,'備份超過讀取上限');
+  const remote=await unpack(JSON.parse(await f.text()));
+  const delta=compare(doc,remote);
+  if(delta>0){
+   ok(!drafts.size,'請先保存補登');
+   const v=project(remote);
+   if(!confirm('驗證通過。接續 '+v.batches.length+' 鍋、'+v.plan.length+' 袋待烘'+(v.live?'，含未下豆鍋次，請核對兩機時鐘':'')+'？將重設未記錄的備料輸入。'))return;
+   save(remote)
+  }
+  if(delta>=0)lastExport=JSON.stringify(remote);
+  health();$('verified').textContent=delta<0?'檔案校驗通過，但較舊，已保留本機新版。':'已核對完整內容 · '+remote.events.length+' 筆。'+(volatile?'目前仍僅存記憶體。':'')
+ }catch(err){$('verified').textContent='未載入 · '+err.message}
+};
+window.onbeforeunload=e=>{
+ if(drafts.size||volatile&&lastExport!==JSON.stringify(doc)){e.preventDefault();e.returnValue=''}
+};
+try{
+ const loaded=readLocal(localStorage);
+ doc=loaded.doc;base=loaded.raw;recovered=loaded.recovered;
+ localStorage.setItem(key+'-probe','1');localStorage.removeItem(key+'-probe')
+}catch(err){volatile=true;alertUser(err.message+'。請使用完整備份。')}
+$('openBackup').onclick=()=>{$('handoff').open=true};
+$('capability').textContent='本機檢查 · '+(volatile?'暫存異常':'暫存可寫')+' ／ '+(globalThis.crypto?.subtle?'支援 SHA-256':'無法校驗，請先換瀏覽器')+' ／ '+(typeof Blob.prototype.text==='function'?'可讀檔':'讀檔 API 不支援')+'。下載與換機仍需實際選回測試。';
+render();setInterval(tick,1000);
+</script></body></html>

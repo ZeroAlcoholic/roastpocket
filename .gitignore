@@ -1,0 +1,26 @@
+# Secrets & signing keys (never commit)
+*.p12
+*.jks
+*.keystore
+*.pem
+*.key
+.env
+.env.*
+*secret*
+*credentials*
+
+# Build artifacts & local caches
+__pycache__/
+*.py[cod]
+.tmp/
+android/build/
+*.apk
+*.ap_
+*.dex
+*.partial
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

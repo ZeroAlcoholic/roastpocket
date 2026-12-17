@@ -1,0 +1,256 @@
+// Pure coffee-roasting domain logic:
+// - 30s Ordinary Least Squares (OLS) RoR, strictly reset on any gap
+// - Auto Turning Point annotation (display only, never mutates roast state)
+// - Post-first-crack live Development Time, DTR%, and target drop ETA
+// - Strict human-only roast state machine (long-press records press_ms)
+
+export const HOLD_MS = 900;
+export const UNDO_WINDOW_MS = 10000;
+export const DEBOUNCE_MS = 450;
+
+// Compute Ordinary Least Squares slope (°C/min) over the trailing continuous valid window.
+// Any non-ok sample breaks continuity; never interpolates across gaps.
+export function computeOlsRor(samples, windowMs = 30000, minSpanMs = 28500) {
+  if (!samples || samples.length < 2) return null;
+  const last = samples[samples.length - 1];
+  if (!last || last.status !== 'ok' || typeof last.tempC !== 'number') return null;
+
+  const cutoff = last.tMs - windowMs;
+  const pts = [];
+  for (let i = samples.length - 1; i >= 0; i--) {
+    const s = samples[i];
+    if (s.status !== 'ok' || typeof s.tempC !== 'number') break;
+    if (s.tMs < cutoff) break;
+    // Detect skipped slot discontinuity (> 1.8 s between consecutive stored points)
+    if (pts.length > 0 && (pts[pts.length - 1].tMs - s.tMs) > 1800) break;
+    pts.push(s);
+  }
+  if (pts.length < 2) return null;
+  const first = pts[pts.length - 1];
+  const spanMs = last.tMs - first.tMs;
+  if (spanMs < minSpanMs) return null;
+
+  // OLS slope in °C per millisecond -> multiply by 60,000 for °C/min.
+  const n = pts.length;
+  let sumX = 0;
+  let sumY = 0;
+  const t0 = first.tMs;
+  for (let i = 0; i < n; i++) {
+    sumX += (pts[i].tMs - t0);
+    sumY += pts[i].tempC;
+  }
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = (pts[i].tMs - t0) - meanX;
+    const dy = pts[i].tempC - meanY;
+    num += dx * dy;
+    den += dx * dx;
+  }
+  if (den <= 0) return null;
+  return (num / den) * 60000;
+}
+
+// Find Turning Point (minimum BT within first 240s after charge) once confirmed by >= 0.3°C rebound.
+export function findTurningPoint(samples, chargeMs) {
+  if (chargeMs === null || chargeMs === undefined || !samples.length) return null;
+  let minSample = null;
+  let latestValid = null;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (s.status !== 'ok' || typeof s.tempC !== 'number') continue;
+    if (s.tMs < chargeMs) continue;
+    if (s.tMs > chargeMs + 240000) break;
+    latestValid = s;
+    if (!minSample || s.tempC < minSample.tempC) {
+      minSample = s;
+    }
+  }
+  if (!minSample || !latestValid) return null;
+  const rebounded = (latestValid.tempC - minSample.tempC) >= 0.3 || (latestValid.tMs - minSample.tMs) >= 30000;
+  if (!rebounded) return null;
+  return {
+    tMs: minSample.tMs,
+    elapsedSec: Math.max(0, Math.round((minSample.tMs - chargeMs) / 1000)),
+    tempC: minSample.tempC
+  };
+}
+
+export function computeDevelopment(chargeMs, crackMs, nowMs) {
+  if (chargeMs === null || crackMs === null || nowMs < crackMs || crackMs < chargeMs) {
+    return null;
+  }
+  const totalSec = Math.max(1, (nowMs - chargeMs) / 1000);
+  const devSec = Math.max(0, (nowMs - crackMs) / 1000);
+  const crackSec = (crackMs - chargeMs) / 1000;
+  const dtrPct = (devSec / totalSec) * 100;
+  const etaFor = (targetPct) => Math.round(crackSec / (1 - targetPct / 100));
+  return {
+    devSec: Math.round(devSec),
+    totalSec: Math.round(totalSec),
+    dtrPct,
+    eta18Sec: etaFor(18),
+    eta20Sec: etaFor(20),
+    eta22Sec: etaFor(22)
+  };
+}
+
+export class RoastStateMachine {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.ended = false;
+    this.live = false;
+    this.batch = 0;
+    this.chargeMs = null;
+    this.lastDropMs = null;
+    this.yellowMs = null;
+    this.crackMs = null;
+    this.lastEvent = null;
+    this.lastConfirmMs = -1;
+    this.events = [];
+    this.nextEventId = 1;
+  }
+
+  replay(events) {
+    this.reset();
+    for (const ev of events) {
+      this._apply(ev);
+      if (ev.id >= this.nextEventId) this.nextEventId = ev.id + 1;
+    }
+  }
+
+  canDo(type, confirmMs, heldMs = 0) {
+    if (this.ended) return false;
+    if (this.lastConfirmMs >= 0 && confirmMs < this.lastConfirmMs) return false;
+    if (type === 'charge' || type === 'drop' || type === 'end') {
+      if (heldMs < HOLD_MS) return false;
+    }
+    if (type === 'undo') {
+      return !!this.lastEvent &&
+        this.lastEvent.event !== 'end' &&
+        (confirmMs - this.lastEvent.confirm_ms) <= UNDO_WINDOW_MS;
+    }
+    if (this.lastConfirmMs >= 0 && (confirmMs - this.lastConfirmMs) < DEBOUNCE_MS) {
+      return false;
+    }
+    if (type === 'charge' || type === 'end') return !this.live;
+    if (type === 'drop') return this.live;
+    if (type === 'yellow') return this.live && this.yellowMs === null;
+    if (type === 'crack') return this.live && this.crackMs === null;
+    if (type === 'heat' || type === 'air') return true;
+    return false;
+  }
+
+  record(type, { pressMs, confirmMs, utcMs, beanId = '', beanName = '', inG = null, value = null, note = '' }) {
+    const heldMs = Math.max(0, confirmMs - pressMs);
+    if (!this.canDo(type, confirmMs, heldMs)) return null;
+    const batch = type === 'charge' ? this.batch + 1 : this.batch;
+    const ev = {
+      id: this.nextEventId++,
+      batch,
+      event: type,
+      press_ms: Math.round(pressMs),
+      confirm_ms: Math.round(confirmMs),
+      held_ms: Math.round(heldMs),
+      utc_ms: utcMs,
+      bean_id: beanId,
+      bean_name: beanName,
+      in_g: inG,
+      value,
+      note
+    };
+    this._apply(ev);
+    return ev;
+  }
+
+  _apply(ev) {
+    this.events.push(ev);
+    this.lastConfirmMs = ev.confirm_ms;
+    const t = ev.event;
+    if (t === 'undo') {
+      const target = this.lastEvent;
+      if (target) {
+        if (target.event === 'charge') {
+          this.live = false;
+          this.batch = Math.max(0, this.batch - 1);
+          this.chargeMs = null;
+          this.yellowMs = null;
+          this.crackMs = null;
+        } else if (target.event === 'drop') {
+          this.live = true;
+          this.lastDropMs = null;
+        } else if (target.event === 'yellow') {
+          this.yellowMs = null;
+        } else if (target.event === 'crack') {
+          this.crackMs = null;
+        }
+      }
+      this.lastEvent = null;
+      return;
+    }
+    if (t === 'charge') {
+      this.live = true;
+      this.batch = ev.batch;
+      this.chargeMs = ev.press_ms;
+      this.yellowMs = null;
+      this.crackMs = null;
+    } else if (t === 'yellow') {
+      this.yellowMs = ev.press_ms;
+    } else if (t === 'crack') {
+      this.crackMs = ev.press_ms;
+    } else if (t === 'drop') {
+      this.live = false;
+      this.lastDropMs = ev.press_ms;
+    } else if (t === 'end') {
+      this.ended = true;
+    }
+    this.lastEvent = ev;
+  }
+}
+
+// Reconstruct effective (undo-resolved) roast batches for summary & Artisan .alog export.
+export function extractBatches(events) {
+  const effective = [];
+  for (const ev of events) {
+    if (ev.event === 'undo') {
+      if (effective.length > 0 && effective[effective.length - 1].event !== 'end') {
+        effective.pop();
+      }
+    } else {
+      effective.push(ev);
+    }
+  }
+  const byBatch = new Map();
+  for (const ev of effective) {
+    if (!ev.batch || ev.batch <= 0) continue;
+    if (!byBatch.has(ev.batch)) {
+      byBatch.set(ev.batch, {
+        batch: ev.batch,
+        beanId: '',
+        beanName: '',
+        inG: null,
+        charge: null,
+        yellow: null,
+        crack: null,
+        drop: null,
+        adjustments: []
+      });
+    }
+    const b = byBatch.get(ev.batch);
+    if (ev.event === 'charge') {
+      b.charge = ev;
+      b.beanId = ev.bean_id || '';
+      b.beanName = ev.bean_name || '';
+      b.inG = ev.in_g;
+    } else if (ev.event === 'yellow') b.yellow = ev;
+    else if (ev.event === 'crack') b.crack = ev;
+    else if (ev.event === 'drop') b.drop = ev;
+    else if (ev.event === 'heat' || ev.event === 'air') b.adjustments.push(ev);
+  }
+  return Array.from(byBatch.values()).sort((a, b) => a.batch - b.batch);
+}

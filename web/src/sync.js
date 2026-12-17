@@ -1,0 +1,229 @@
+// Google Apps Script sync client for browser (Chrome 101+) and Node tests.
+// Uses Content-Type: text/plain;charset=utf-8 to avoid CORS OPTIONS preflight,
+// because Google Apps Script Web Apps do not serve CORS preflight responses.
+
+const CFG_KEY = 'el600_sync_cfg_v1';
+const CATALOG_KEY = 'el600_bean_catalog_v1';
+
+function toHex(buf) {
+  const arr = new Uint8Array(buf);
+  let out = '';
+  for (let i = 0; i < arr.length; i++) {
+    out += arr[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+export async function sha256Hex(text) {
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (!subtle) {
+    throw new Error('需要安全來源 (HTTPS 或 Chrome flag) 才能使用 SHA-256');
+  }
+  const bytes = new TextEncoder().encode(String(text));
+  const digest = await subtle.digest('SHA-256', bytes);
+  return toHex(digest);
+}
+
+export async function hmacSha256Hex(secret, message) {
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (!subtle) {
+    throw new Error('需要安全來源 (HTTPS 或 Chrome flag) 才能使用 HMAC-SHA256');
+  }
+  const enc = new TextEncoder();
+  const key = await subtle.importKey(
+    'raw',
+    enc.encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await subtle.sign('HMAC', key, enc.encode(String(message)));
+  return toHex(sig);
+}
+
+export async function buildSignedBody(secret, action, payloadObj = {}, ts = Date.now()) {
+  const payloadJson = JSON.stringify(payloadObj);
+  const payloadSha = await sha256Hex(payloadJson);
+  const sig = await hmacSha256Hex(secret, `${action}:${ts}:${payloadSha}`);
+  return {
+    action,
+    ts,
+    payload_sha256: payloadSha,
+    sig,
+    payload: payloadObj
+  };
+}
+
+export function loadSyncConfig() {
+  try {
+    const raw = localStorage.getItem(CFG_KEY);
+    if (!raw) return { url: '', secret: '' };
+    const parsed = JSON.parse(raw);
+    return {
+      url: String(parsed.url || '').trim(),
+      secret: String(parsed.secret || '').trim()
+    };
+  } catch (_e) {
+    return { url: '', secret: '' };
+  }
+}
+
+export function saveSyncConfig(url, secret) {
+  const clean = {
+    url: String(url || '').trim(),
+    secret: String(secret || '').trim()
+  };
+  localStorage.setItem(CFG_KEY, JSON.stringify(clean));
+  return clean;
+}
+
+export function loadCachedCatalog() {
+  try {
+    const raw = localStorage.getItem(CATALOG_KEY);
+    if (!raw) return { updatedUtc: null, beans: [] };
+    return JSON.parse(raw);
+  } catch (_e) {
+    return { updatedUtc: null, beans: [] };
+  }
+}
+
+export function saveCachedCatalog(beans, updatedUtc = Date.now()) {
+  const data = { updatedUtc, beans };
+  localStorage.setItem(CATALOG_KEY, JSON.stringify(data));
+  return data;
+}
+
+export async function postToBridge(cfg, action, payload = {}, fetchImpl = globalThis.fetch) {
+  if (!cfg || !cfg.url || !cfg.secret) {
+    throw new Error('尚未設定 Google Apps Script 網址與金鑰');
+  }
+  const body = await buildSignedBody(cfg.secret, action, payload);
+  const res = await fetchImpl(cfg.url, {
+    method: 'POST',
+    // Crucial: text/plain avoids CORS OPTIONS preflight which Apps Script rejects.
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(body),
+    redirect: 'follow'
+  });
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch (_e) {
+    throw new Error(`伺服器回應非 JSON (HTTP ${res.status}): ${text.slice(0, 120)}`);
+  }
+  if (!res.ok || !json.ok) {
+    throw new Error(json.error || `上傳失敗 (HTTP ${res.status})`);
+  }
+  return json;
+}
+
+export function formatSamplesCsv(samples) {
+  const lines = ['seq,elapsed_ms,wall_utc,status,raw257,temp_c,rtt_ms,battery_pct,powered'];
+  for (const s of samples) {
+    const raw = s.status === 'ok' && s.raw257 !== null ? s.raw257 : '';
+    const tc = s.status === 'ok' && s.tempC !== null ? s.tempC.toFixed(1) : '';
+    const rtt = s.rttMs !== null && s.rttMs !== undefined ? s.rttMs : '';
+    const bat = s.batteryPct !== null && s.batteryPct !== undefined ? s.batteryPct : '';
+    const pwr = s.powered ? 1 : 0;
+    lines.push(`${s.slot},${Math.round(s.tMs)},${s.wallUtc || ''},${s.status},${raw},${tc},${rtt},${bat},${pwr}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+export async function buildSessionPackage({ sessionMeta, samples, events, batches, alogMap }) {
+  const samplesCsv = formatSamplesCsv(samples);
+  const eventsJson = JSON.stringify(events, null, 2) + '\n';
+  const validCount = samples.filter((s) => s.status === 'ok').length;
+  let curGap = 0;
+  let maxGap = 0;
+  for (const s of samples) {
+    if (s.status === 'ok') curGap = 0;
+    else {
+      curGap += 1;
+      if (curGap > maxGap) maxGap = curGap;
+    }
+  }
+  const files = {
+    'samples.csv': samplesCsv,
+    'events.json': eventsJson
+  };
+  for (const [name, content] of Object.entries(alogMap || {})) {
+    if (content) files[name] = content;
+  }
+  const fileHashes = {};
+  for (const [name, content] of Object.entries(files)) {
+    fileHashes[name] = await sha256Hex(content);
+  }
+  const sessionInfo = {
+    format: 'el600-session-v2',
+    session_id: sessionMeta.sessionId,
+    started_utc: new Date(sessionMeta.startedUtc).toISOString(),
+    closed_utc: new Date(sessionMeta.closedUtc || Date.now()).toISOString(),
+    simulated: !!sessionMeta.simulated,
+    device: sessionMeta.device || {},
+    slots: samples.length,
+    valid_slots: validCount,
+    max_gap_s: maxGap,
+    battery_start: samples.length ? samples[0].batteryPct : null,
+    battery_end: samples.length ? samples[samples.length - 1].batteryPct : null,
+    batches_count: batches.length,
+    files_sha256: fileHashes
+  };
+  files['session.json'] = JSON.stringify(sessionInfo, null, 2) + '\n';
+
+  const summaryRows = batches.map((b) => {
+    const chargeMs = b.charge ? b.charge.press_ms : null;
+    const crackMs = b.crack ? b.crack.press_ms : null;
+    const dropMs = b.drop ? b.drop.press_ms : null;
+    const nearestTemp = (ms) => {
+      if (ms === null) return '';
+      let best = null;
+      let diff = 3000;
+      for (const s of samples) {
+        if (s.status !== 'ok') continue;
+        const d = Math.abs(s.tMs - ms);
+        if (d < diff) {
+          diff = d;
+          best = s.tempC;
+        }
+      }
+      return best !== null ? Number(best.toFixed(1)) : '';
+    };
+    const totalSec = (chargeMs !== null && dropMs !== null) ? Math.round((dropMs - chargeMs) / 1000) : '';
+    const crackSec = (chargeMs !== null && crackMs !== null) ? Math.round((crackMs - chargeMs) / 1000) : '';
+    const dtrPct = (totalSec && crackSec !== '' && totalSec > 0)
+      ? Number((((totalSec - crackSec) / totalSec) * 100).toFixed(1))
+      : '';
+    return {
+      session_id: sessionMeta.sessionId,
+      batch: b.batch,
+      roast_date: new Date(b.charge ? b.charge.utc_ms : sessionMeta.startedUtc).toISOString().slice(0, 10),
+      bean_id: b.beanId || '',
+      bean_name: b.beanName || '',
+      in_g: b.inG ?? '',
+      charge_c: nearestTemp(chargeMs),
+      crack_s: crackSec,
+      drop_s: totalSec,
+      drop_c: nearestTemp(dropMs),
+      dtr_pct: dtrPct
+    };
+  });
+
+  const payload = {
+    session_id: sessionMeta.sessionId,
+    files,
+    summary_rows: summaryRows
+  };
+  const payloadSha = await sha256Hex(JSON.stringify(payload));
+  return {
+    sessionId: sessionMeta.sessionId,
+    closedUtc: sessionMeta.closedUtc || Date.now(),
+    sessionMeta,
+    payload,
+    payloadSha,
+    status: 'pending',
+    driveUrl: '',
+    lastError: ''
+  };
+}
