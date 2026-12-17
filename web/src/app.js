@@ -12,7 +12,8 @@ import {
   computeOlsRor,
   computeDevelopment,
   extractBatches,
-  isKnobType
+  isKnobType,
+  nextCrackType
 } from './roast.js';
 import { buildAlog } from './alog.js';
 import { LiveAssist, loadPlan, savePlan } from './assist.js';
@@ -383,6 +384,7 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
     charge: `第 ${ev.batch} 鍋已入豆（${bean.beanName}）`,
     yellow: '已記轉黃',
     crack: '已記一爆',
+    crack2: '已記二爆',
     drop: `第 ${ev.batch} 鍋已下豆`,
     heat: `火力 → ${value}`,
     air: `風門 → ${value}`,
@@ -623,7 +625,10 @@ function paintUi() {
   // Button states
   const active = !!session;
   $('btnYellow').disabled = !active || !roast.live || roast.yellowMs !== null;
-  $('btnCrack').disabled = !active || !roast.live || roast.crackMs !== null;
+  // One button for both cracks: 一爆 until first crack is marked, then 二爆.
+  const crackType = nextCrackType(roast);
+  $('btnCrack').disabled = !active || !roast.live || crackType === null;
+  $('btnCrack').textContent = crackType === 'crack2' ? '二爆' : '一爆';
   $('btnCharge').disabled = !active || roast.live;
   $('btnDrop').disabled = !active || !roast.live;
 
@@ -837,7 +842,10 @@ async function boot() {
   $('btnConnect').onclick = handleConnectClick;
   $('btnStartSession').onclick = startSession;
   $('btnYellow').onclick = () => recordHumanEvent('yellow', { pressMono: performance.now(), confirmMono: performance.now() });
-  $('btnCrack').onclick = () => recordHumanEvent('crack', { pressMono: performance.now(), confirmMono: performance.now() });
+  $('btnCrack').onclick = () => {
+    const type = nextCrackType(roast);
+    if (type) recordHumanEvent(type, { pressMono: performance.now(), confirmMono: performance.now() });
+  };
   $('btnUndo').onclick = () => {
     if (knobBar.cancelPending()) { setStatus('已取消'); return; }
     recordHumanEvent('undo', { pressMono: performance.now(), confirmMono: performance.now() });
@@ -917,7 +925,7 @@ async function boot() {
     out.textContent = '1/2 正在測試連線與讀取最新豆單 (ping)…';
     try {
       const p = await postToBridge(cfg, 'ping', {});
-      out.textContent = `1/2 PASS：資料夾「${p.folder_name}」· 試算表「${p.sheet_name}」(${p.bean_count} 筆豆款)\n2/2 正在實測 Drive 寫入與 SHA-256 回讀 (test_write)…`;
+      out.textContent = `1/2 PASS：資料夾「${p.folder_name}」· 豆單「${p.bean_sheet_name}」${p.bean_count} 筆 · 紀錄「${p.log_sheet_name}」\n2/2 正在測試 Drive 寫入…`;
       const w = await postToBridge(cfg, 'test_write', {});
       out.textContent += `\n2/2 PASS：寫入回讀一致 (${w.verified_sha256.slice(0, 16)}…) 並已自動清理測試檔。\n✅ Google Drive 連動驗證成功！`;
       await refreshCatalogSilent();

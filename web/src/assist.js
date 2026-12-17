@@ -112,9 +112,9 @@ export class LiveAssist {
     };
   }
 
-  batchProfile(chargeMs, crackMs, yellowMs, dropMs) {
+  batchProfile(chargeMs, crackMs, yellowMs, dropMs, crack2Ms = null) {
     const samples = this.d.getSamples();
-    return computeProfile(samples, { chargeMs, crackMs, yellowMs, dropMs, endMs: dropMs ?? this.d.nowMs() });
+    return computeProfile(samples, { chargeMs, crackMs, crack2Ms, yellowMs, dropMs, endMs: dropMs ?? this.d.nowMs() });
   }
 
   paint() {
@@ -154,6 +154,7 @@ export class LiveAssist {
       chargeMs: charged ? r.chargeMs : null,
       dryEndMs: charged ? r.yellowMs : null,
       fcMs: charged ? r.crackMs : null,
+      scMs: charged ? r.crack2Ms : null,
       dropMs: null,
       tp,
       dryEndAuto,
@@ -226,7 +227,7 @@ export class LiveAssist {
     if (!batch || !batch.charge || !batch.drop) return null;
     const c = batch.charge.press_ms;
     const d = batch.drop.press_ms;
-    const p = this.batchProfile(c, batch.crack ? batch.crack.press_ms : null, batch.yellow ? batch.yellow.press_ms : null, d);
+    const p = this.batchProfile(c, batch.crack ? batch.crack.press_ms : null, batch.yellow ? batch.yellow.press_ms : null, d, batch.crack2 ? batch.crack2.press_ms : null);
     const curve = this.d.getSamples().filter((s) => s.status === 'ok' && s.tMs >= c && s.tMs <= d).map((s) => ({ sec: (s.tMs - c) / 1000, tempC: s.tempC }));
     const refDelta = this.ref && this.ref.label !== `參考 #${batch.batch}` ? compareToReference(curve, this.ref.bt) : null;
     const notes = [];

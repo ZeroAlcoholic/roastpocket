@@ -126,7 +126,7 @@ export function analyzeShape(ror, tpMs, fcMs, dropMs, S = SHAPE) {
   return res;
 }
 
-// events: { chargeMs, yellowMs?, crackMs?, dropMs?, endMs? } in session time (ms).
+// events: { chargeMs, yellowMs?, crackMs?, crack2Ms?, dropMs?, endMs? } in session time (ms).
 // extra:  { inG?, outG?, color?, plan?: { chargeC?, dropC?, weightLossPct?, color? } }
 export function computeProfile(samples, events, extra = {}) {
   const { chargeMs } = events;
@@ -138,7 +138,7 @@ export function computeProfile(samples, events, extra = {}) {
   const out = {
     complete: events.dropMs !== null && events.dropMs !== undefined,
     charge: { sec: 0, tempC: r1(validAt(samples, chargeMs)?.tempC ?? null) },
-    tp: null, dryEnd: null, fc: null, drop: null,
+    tp: null, dryEnd: null, fc: null, sc: null, drop: null,
     totalSec: rel(endMs),
     phases: null, dtrPct: null, devSec: null, devDeltaC: null,
     rorAtFc: null, rorAtDrop: null, totalRor: null, peakRor: null,
@@ -180,6 +180,9 @@ export function computeProfile(samples, events, extra = {}) {
   }
   if (events.crackMs !== null && events.crackMs !== undefined) {
     out.fc = { sec: rel(events.crackMs), tempC: r1(validAt(samples, events.crackMs)?.tempC ?? null) };
+  }
+  if (events.crack2Ms !== null && events.crack2Ms !== undefined) {
+    out.sc = { sec: rel(events.crack2Ms), tempC: r1(validAt(samples, events.crack2Ms)?.tempC ?? null) };
   }
   if (out.complete) out.drop = { sec: rel(events.dropMs), tempC: r1(validAt(samples, events.dropMs)?.tempC ?? null) };
 

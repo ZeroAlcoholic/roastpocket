@@ -3,11 +3,11 @@
 
 import { fmtMmSs } from './chart.js';
 
-const EVENT_LABEL = { charge: '入豆', tp: '回溫', dryEnd: '轉黃', fc: '一爆', drop: '下豆' };
+const EVENT_LABEL = { charge: '入豆', tp: '回溫', dryEnd: '轉黃', fc: '一爆', sc: '二爆', drop: '下豆' };
 
 // opts:
 //   samples, ror (olsRorSeries output), nowMs
-//   chargeMs, dryEndMs, fcMs, dropMs (confirmed, session ms) - any may be null
+//   chargeMs, dryEndMs, fcMs, scMs, dropMs (confirmed, session ms) - any may be null
 //   tp: { tMs, tempC } | null; dryEndAuto: { tMs, tempC } | null (150 °C crossing)
 //   pending: [{ type, tMs, tempC }] detector suggestions awaiting a tap
 //   ref: { bt: [{sec,tempC}], ror: [{sec,ror}], label } | null
@@ -53,6 +53,7 @@ export function buildChartModel(o) {
     const deMs = o.dryEndMs ?? (o.dryEndAuto ? o.dryEndAuto.tMs : null);
     if (o.dryEndMs != null) lab('dryEnd', o.dryEndMs, tempAt(o.dryEndMs));
     if (o.fcMs != null) lab('fc', o.fcMs, tempAt(o.fcMs));
+    if (o.scMs != null) lab('sc', o.scMs, tempAt(o.scMs));
     if (o.dropMs != null) lab('drop', o.dropMs, tempAt(o.dropMs));
 
     // Phases: drying to DRY END (marked or 150 °C), Maillard to FC, development to now/DROP.

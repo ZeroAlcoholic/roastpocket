@@ -7,6 +7,9 @@
 export const HOLD_MS = 900;
 export const UNDO_WINDOW_MS = 10000;
 export const DEBOUNCE_MS = 450;
+// Second crack comes minutes after first crack; a crack-button tap sooner than this after
+// first crack is a double tap, not a second crack.
+export const CRACK2_MIN_GAP_MS = 20000;
 
 // Compute Ordinary Least Squares slope (°C/min) over the trailing continuous valid window.
 // Any non-ok sample breaks continuity; never interpolates across gaps.
@@ -110,6 +113,7 @@ export class RoastStateMachine {
     this.lastDropMs = null;
     this.yellowMs = null;
     this.crackMs = null;
+    this.crack2Ms = null;
     this.lastEvent = null;
     this.lastConfirmMs = -1;
     this.events = [];
@@ -147,6 +151,8 @@ export class RoastStateMachine {
     if (type === 'drop') return this.live;
     if (type === 'yellow') return this.live && this.yellowMs === null;
     if (type === 'crack') return this.live && this.crackMs === null;
+    // Second crack only after first crack (the same button records both, in that order).
+    if (type === 'crack2') return this.live && this.crackMs !== null && this.crack2Ms === null && confirmMs - this.crackMs >= CRACK2_MIN_GAP_MS;
     if (type === 'heat' || type === 'air') return true;
     return false;
   }
@@ -191,6 +197,7 @@ export class RoastStateMachine {
           this.chargeMs = null;
           this.yellowMs = null;
           this.crackMs = null;
+          this.crack2Ms = null;
         } else if (target.event === 'drop') {
           this.live = true;
           this.lastDropMs = null;
@@ -198,6 +205,8 @@ export class RoastStateMachine {
           this.yellowMs = null;
         } else if (target.event === 'crack') {
           this.crackMs = null;
+        } else if (target.event === 'crack2') {
+          this.crack2Ms = null;
         }
       }
       this.lastEvent = null;
@@ -209,10 +218,13 @@ export class RoastStateMachine {
       this.chargeMs = ev.press_ms;
       this.yellowMs = null;
       this.crackMs = null;
+      this.crack2Ms = null;
     } else if (t === 'yellow') {
       this.yellowMs = ev.press_ms;
     } else if (t === 'crack') {
       this.crackMs = ev.press_ms;
+    } else if (t === 'crack2') {
+      this.crack2Ms = ev.press_ms;
     } else if (t === 'drop') {
       this.live = false;
       this.lastDropMs = ev.press_ms;
@@ -221,6 +233,13 @@ export class RoastStateMachine {
     }
     this.lastEvent = ev;
   }
+}
+
+// Which crack the crack button records next: 'crack', then 'crack2', then nothing.
+export function nextCrackType(r) {
+  if (!r.live) return null;
+  if (r.crackMs === null) return 'crack';
+  return r.crack2Ms === null ? 'crack2' : null;
 }
 
 // Reconstruct effective (undo-resolved) roast batches for summary & Artisan .alog export.
@@ -265,6 +284,7 @@ export function extractBatches(events) {
         charge: null,
         yellow: null,
         crack: null,
+        crack2: null,
         drop: null,
         adjustments: [],
         startKnobs: null
@@ -279,6 +299,7 @@ export function extractBatches(events) {
       b.inG = ev.in_g;
     } else if (ev.event === 'yellow') b.yellow = ev;
     else if (ev.event === 'crack') b.crack = ev;
+    else if (ev.event === 'crack2') b.crack2 = ev;
     else if (ev.event === 'drop') b.drop = ev;
     else if (ev.event === 'heat' || ev.event === 'air') b.adjustments.push(ev);
   }

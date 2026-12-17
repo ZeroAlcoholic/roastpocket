@@ -8,7 +8,7 @@
 ## 快速上手（3 步驟實測連動 Google Drive 與 EL600）
 
 1. **部署 Google Drive 專屬入口（5 分鐘，一次完成）**：
-   照 **[apps-script/DEPLOY.md](apps-script/DEPLOY.md)** 把 [apps-script/Code.gs](apps-script/Code.gs) 貼上你的 Google Apps Script，設定 `SECRET`、`FOLDER_ID`、`SHEET_ID` 並發布為 Web App。
+   照 **[apps-script/DEPLOY.md](apps-script/DEPLOY.md)** 把 [apps-script/Code.gs](apps-script/Code.gs) 貼上你的 Google Apps Script，設定 `SECRET`、`FOLDER_ID`、`BEAN_SHEET_ID`（豆單，唯讀）、`LOG_SHEET_ID`（紀錄，可寫）並發布為 Web App。
 2. **手機開網頁並套用設定（免打字）**：電腦開網頁 → 設定 → 貼上 `/exec` 網址與金鑰 → 「顯示手機設定 QR」→ 手機相機掃描，即開啟網頁、套用設定並自動測試連線。詳見 [apps-script/DEPLOY.md](apps-script/DEPLOY.md) 步驟 4。
    - 網址格式 `https://zeroalcoholic.github.io/roastpocket/<PAGE_SLUG>.html`；`PAGE_SLUG` 是 repo 的 Actions secret，不寫在 repo 裡。根目錄與其他路徑都是 404，不知道網址的人不會連上。
    - `main` 分支的 `web/` 一更新，GitHub Actions 先跑全部測試，通過才用 `tools/pages/build.mjs` 建站並部署（`.github/workflows/pages.yml`）。每次部署換新的離線快取，手機下次開啟就是新版。

@@ -82,8 +82,13 @@ export function buildScene(model, size) {
 
   // --- y scales ---
   const btMin = S.btMin ?? 50;
-  const btMax = S.btMax ?? 275; // headroom above a 235 °C drop holds the event labels
-  const yBt = (t) => btTop + btH - ((Math.max(btMin, Math.min(btMax, t)) - btMin) / (btMax - btMin)) * btH;
+  const btMax = S.btMax ?? 275;
+  // The two event-label rows own the top of the BT panel; temperatures are drawn below them,
+  // so a label can never hide the curve. (A fixed temperature headroom did not work: on a
+  // short portrait panel the rows reached down to 215 °C, where second crack happens.)
+  const btDataTop = btTop + Math.round(fs * 2.5);
+  const btDataH = btTop + btH - btDataTop;
+  const yBt = (t) => btTop + btH - ((Math.max(btMin, Math.min(btMax, t)) - btMin) / (btMax - btMin)) * btDataH;
   let rMin = 0;
   let rMax = 25;
   for (const p of S.ror || []) {
@@ -210,6 +215,8 @@ export function buildScene(model, size) {
       const clash = row.some((b) => lx < b.x1 + 6 && lx + tw > b.x0 - 6);
       if (!clash) {
         row.push({ x0: lx, x1: lx + tw });
+        // A plate under the label: grid lines and event rules never cut through the text.
+        items.push({ kind: 'rect', layer: 6, role: 'event-plate', x: lx - 3, y: rowY[r] - size * 0.95, w: tw + 6, h: size * 1.2, fill: 'rgba(14,29,23,0.86)', radius: 3 });
         items.push({ kind: 'text', layer: 6, role: 'event', x: lx, y: rowY[r], text: ev.label, size, color: ev.pending ? THEME.pending : THEME.text, align: 'left', box: { x0: lx, x1: lx + tw, y0: rowY[r] - size, y1: rowY[r] + 2 } });
         placed = true;
       }

@@ -2,14 +2,18 @@
  * EL600 Personal Google Drive & Sheets Bridge (Google Apps Script)
  *
  * Scope locked strictly to:
- *   1. Read-only bean list from your existing spreadsheet ("最新豆" tab)
+ *   1. Read-only bean list ("最新豆" tab) in the bean spreadsheet. It may belong to another
+ *      Google account that shares it with this one as Viewer: it is never written.
  *   2. Append-only session folders inside ONE Drive folder (FOLDER_ID/sessions/)
- *   3. Append-only batch summary rows in ONE sheet tab ("RoastLog")
+ *   3. Append-only batch summary rows in ONE tab ("RoastLog") of the log spreadsheet, which
+ *      this account owns or can edit.
  *
  * Required Script Properties (Project Settings -> Script Properties):
- *   SECRET    : 32+ char random secret (rotate here in 10s if old phone is lost)
- *   FOLDER_ID : Google Drive folder ID for EL600/
- *   SHEET_ID  : Google Spreadsheet ID containing "最新豆"
+ *   SECRET        : 32+ char random secret (rotate here in 10s if old phone is lost)
+ *   FOLDER_ID     : Google Drive folder ID for EL600/
+ *   BEAN_SHEET_ID : spreadsheet with the bean list (read only)
+ *   LOG_SHEET_ID  : spreadsheet that receives RoastLog rows (this account must be able to edit)
+ *   (Older setups: SHEET_ID alone stands for both.)
  * Optional Script Properties:
  *   BEAN_TAB  : Defaults to "最新豆"
  *   LOG_TAB   : Defaults to "RoastLog"
@@ -51,16 +55,24 @@ function getConfig_() {
   var props = PropertiesService.getScriptProperties();
   var secret = (props.getProperty('SECRET') || '').trim();
   var folderId = (props.getProperty('FOLDER_ID') || '').trim();
-  var sheetId = (props.getProperty('SHEET_ID') || '').trim();
-  if (!secret || !folderId || !sheetId) {
-    throw new Error('請先於指令碼屬性設定 SECRET、FOLDER_ID、SHEET_ID');
+  var legacy = (props.getProperty('SHEET_ID') || '').trim();
+  var beanSheetId = (props.getProperty('BEAN_SHEET_ID') || '').trim() || legacy;
+  var logSheetId = (props.getProperty('LOG_SHEET_ID') || '').trim() || legacy;
+  if (!secret || !folderId || !beanSheetId || !logSheetId) {
+    throw new Error('請先於指令碼屬性設定 SECRET、FOLDER_ID、BEAN_SHEET_ID、LOG_SHEET_ID');
+  }
+  var beanTab = (props.getProperty('BEAN_TAB') || '最新豆').trim();
+  var logTab = (props.getProperty('LOG_TAB') || 'RoastLog').trim();
+  if (beanSheetId === logSheetId && beanTab === logTab) {
+    throw new Error('BEAN_TAB 與 LOG_TAB 不能是同一個頁籤');
   }
   return {
     secret: secret,
     folderId: folderId,
-    sheetId: sheetId,
-    beanTab: (props.getProperty('BEAN_TAB') || '最新豆').trim(),
-    logTab: (props.getProperty('LOG_TAB') || 'RoastLog').trim()
+    beanSheetId: beanSheetId,
+    logSheetId: logSheetId,
+    beanTab: beanTab,
+    logTab: logTab
   };
 }
 
@@ -83,16 +95,39 @@ function verifyAuth_(req, secret) {
 
 function handlePing_(cfg) {
   var folder = DriveApp.getFolderById(cfg.folderId);
-  var ss = SpreadsheetApp.openById(cfg.sheetId);
-  var beans = readBeans_(ss, cfg.beanTab);
+  var beanSs = SpreadsheetApp.openById(cfg.beanSheetId);
+  var beans = readBeans_(beanSs, cfg.beanTab);
+  var logSs = SpreadsheetApp.openById(cfg.logSheetId);
+  assertLogWritable_(logSs, cfg.logTab);
   return {
     ok: true,
     folder_name: folder.getName(),
-    sheet_name: ss.getName(),
+    bean_sheet_name: beanSs.getName(),
+    log_sheet_name: logSs.getName(),
     bean_tab: cfg.beanTab,
     bean_count: beans.length,
     server_utc: new Date().toISOString()
   };
+}
+
+// The log spreadsheet must be writable by the account the script runs as. Checked at ping by
+// an actual write (the RoastLog tab is created, or its first cell rewritten with its own
+// value), so a Viewer-only share is reported by the connection test, not by the first
+// upload. A permission lookup would miss shared drives and group shares; a write does not.
+function assertLogWritable_(ss, tabName) {
+  try {
+    var sheet = ss.getSheetByName(tabName);
+    if (sheet && sheet.getLastColumn() > 0) {
+      var a1 = sheet.getRange(1, 1, 1, 1);
+      a1.setValues(a1.getValues());
+    } else {
+      ensureLogSheet_(ss, tabName);
+    }
+  } catch (err) {
+    throw new Error('紀錄試算表無法寫入：LOG_SHEET_ID 要是本帳號可編輯的試算表（' + (err && err.message ? err.message : err) + '）');
+  }
+  // Header check (its own message) once writing is known to work.
+  ensureLogSheet_(ss, tabName);
 }
 
 function handleTestWrite_(cfg) {
@@ -116,7 +151,7 @@ function handleTestWrite_(cfg) {
 }
 
 function handleCatalog_(cfg) {
-  var ss = SpreadsheetApp.openById(cfg.sheetId);
+  var ss = SpreadsheetApp.openById(cfg.beanSheetId);
   var beans = readBeans_(ss, cfg.beanTab);
   return {
     ok: true,
@@ -136,7 +171,7 @@ function handleUpload_(cfg, payload, payloadSha) {
   try {
     // Sheet first: a header problem must stop the upload before anything is written, or the
     // receipt would mark the session as done and a retry would never append its rows.
-    var logSheet = summaryRows.length > 0 ? ensureLogSheet_(SpreadsheetApp.openById(cfg.sheetId), cfg.logTab) : null;
+    var logSheet = summaryRows.length > 0 ? ensureLogSheet_(SpreadsheetApp.openById(cfg.logSheetId), cfg.logTab) : null;
     var rootFolder = DriveApp.getFolderById(cfg.folderId);
     var sessionsFolder = getOrCreateSubfolder_(rootFolder, 'sessions');
     var sessionFolder = getOrCreateSubfolder_(sessionsFolder, sessionId);
@@ -238,7 +273,7 @@ var BASE_COLUMNS = [
 var METRIC_COLUMNS = [
   'tp_s', 'tp_c', 'dry_s', 'dry_src', 'fc_c', 'dev_s', 'dev_dt_c',
   'dry_pct', 'maillard_pct', 'dev_pct', 'ror_fc', 'ror_drop', 'auc', 'shape_flags',
-  'amb_c', 'amb_rh', 'amb_hpa'
+  'amb_c', 'amb_rh', 'amb_hpa', 'sc_s', 'sc_c'
 ];
 
 function ensureLogSheet_(ss, tabName) {

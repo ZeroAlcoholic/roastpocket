@@ -23,6 +23,7 @@ function alogComputed(p, slice, chargeIdx) {
   }
   if (p.dryEnd) { put('DRY_time', p.dryEnd.sec); put('DRY_BT', p.dryEnd.tempC); }
   if (p.fc) { put('FCs_time', p.fc.sec); put('FCs_BT', p.fc.tempC); }
+  if (p.sc) { put('SCs_time', p.sc.sec); put('SCs_BT', p.sc.tempC); }
   if (p.drop) { put('DROP_time', p.drop.sec); put('DROP_BT', p.drop.tempC); put('totaltime', p.drop.sec); }
   const ph = p.phases || {};
   const phase = (name, key) => {
@@ -104,9 +105,10 @@ export function buildAlog(batchInfo, allSamples, sessionMeta = {}) {
   const chargeIdx = nearestIndex(slice, chargeMs);
   const yellowIdx = batchInfo.yellow ? nearestIndex(slice, batchInfo.yellow.press_ms) : 0;
   const crackIdx = batchInfo.crack ? nearestIndex(slice, batchInfo.crack.press_ms) : 0;
+  const crack2Idx = batchInfo.crack2 ? nearestIndex(slice, batchInfo.crack2.press_ms) : 0;
   const dropIdx = batchInfo.drop ? nearestIndex(slice, dropMs) : 0;
   // Artisan timeindex: [CHARGE, DRY_END, FCs, FCe, SCs, SCe, DROP, COOL]
-  const timeindex = [chargeIdx, yellowIdx, crackIdx, 0, 0, 0, dropIdx, 0];
+  const timeindex = [chargeIdx, yellowIdx, crackIdx, 0, crack2Idx, 0, dropIdx, 0];
 
   const specialevents = [];
   const specialeventstype = [];
@@ -168,6 +170,7 @@ export function buildAlog(batchInfo, allSamples, sessionMeta = {}) {
     chargeMs,
     yellowMs: batchInfo.yellow ? batchInfo.yellow.press_ms : null,
     crackMs: batchInfo.crack ? batchInfo.crack.press_ms : null,
+    crack2Ms: batchInfo.crack2 ? batchInfo.crack2.press_ms : null,
     dropMs: batchInfo.drop ? dropMs : null
   }, { inG: batchInfo.inG, outG: batchInfo.outG });
   const computed = alogComputed(p, slice, chargeIdx);

@@ -172,7 +172,20 @@ const tv = (o) => (o ? `${fmtMmSs(o.sec)}<small>${o.tempC != null ? ` ${o.tempC.
 const num = (v, unit = '', d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : `${v.toFixed(d)}${unit}`);
 
 // detectedNote: button vs detection offsets ("下豆 +2s"); ambient: outdoor reading or null.
-const kpi = (label, value) => `<div class="kpi"><span>${label}</span><b>${esc(value)}</b></div>`;
+const kpi = (label, value, sub = '') => `<div class="kpi"><span>${label}</span><b>${esc(value)}</b>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`;
+const deg = (x) => (x !== null && x !== undefined ? `${x.toFixed(1)}°` : '');
+
+// Top row of the batch summary: what a roaster reads first. First crack to drop is the
+// development: its time, its temperature rise and its share of the roast.
+export function summaryKpis(p) {
+  const signed = (x) => (x !== null && x !== undefined ? `${x >= 0 ? '+' : ''}${x.toFixed(1)}°` : '');
+  return [
+    ['總時間', p.totalSec != null ? fmtMmSs(p.totalSec) : '—', p.charge && p.charge.tempC !== null ? `入豆 ${deg(p.charge.tempC)}` : ''],
+    ['一爆', p.fc ? fmtMmSs(p.fc.sec) : '—', p.fc ? deg(p.fc.tempC) : ''],
+    ['一爆→下豆', p.devSec != null ? fmtMmSs(p.devSec) : '—', p.devSec != null ? [signed(p.devDeltaC), p.dtrPct != null ? `${p.dtrPct.toFixed(1)}%` : ''].filter(Boolean).join(' · ') : ''],
+    ['下豆', p.drop && p.drop.tempC !== null ? deg(p.drop.tempC) : '—', p.sc ? `二爆 ${fmtMmSs(p.sc.sec)} ${deg(p.sc.tempC)}`.trim() : '']
+  ];
+}
 
 // Phase split as one ribbon: the shape of the roast at a glance, numbers in the table below.
 function phaseRibbon(ph) {
@@ -194,10 +207,7 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
   el.innerHTML = `
     <div class="sum-head"><h3>${esc(title || '本鍋摘要')}</h3><button class="btn-sm sum-close" type="button">收合</button></div>
     <div class="kpis">
-      ${kpi('總時間', p.totalSec != null ? fmtMmSs(p.totalSec) : '—')}
-      ${kpi('下豆', p.drop && p.drop.tempC !== null ? `${p.drop.tempC.toFixed(1)}°` : '—')}
-      ${kpi('發展比', p.dtrPct != null ? `${p.dtrPct.toFixed(1)}%` : '—')}
-      ${kpi('一爆', p.fc ? fmtMmSs(p.fc.sec) : '—')}
+      ${summaryKpis(p).map(([l, v, s]) => kpi(l, v, s)).join('')}
     </div>
     ${phaseRibbon(ph)}
     <ul class="flags">${shapeFindings(p)}</ul>
@@ -206,6 +216,7 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
       ${row('回溫點', tv(p.tp))}
       ${row(p.dryEnd && p.dryEnd.source === 'marked' ? '轉黃' : '乾燥結束 150°', tv(p.dryEnd))}
       ${row('一爆', tv(p.fc))}
+      ${p.sc ? row('二爆', tv(p.sc)) : ''}
       ${row('下豆', tv(p.drop))}
       ${row('發展', p.devSec != null ? `${fmtMmSs(p.devSec)} · ${p.dtrPct.toFixed(1)}% · ΔT ${num(p.devDeltaC, '°')}` : '—')}
       ${row('升溫率 一爆/下豆/峰', `${num(p.rorAtFc)} / ${num(p.rorAtDrop)} / ${num(p.peakRor)}`)}

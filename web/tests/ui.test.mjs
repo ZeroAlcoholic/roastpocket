@@ -229,3 +229,25 @@ test('summary card: headline figures first; a drop with no reading shows a dash 
   assert.doesNotThrow(() => renderSummary(el2, computeProfile(gap, ev), { title: 't' }));
   assert.match(el2.innerHTML, /<span>下豆<\/span><b>—<\/b>/);
 });
+
+test('chart: event labels never cover the bean-temperature curve or an event dot, even on a short portrait chart', () => {
+  for (const sc of scenarioMatrix().filter((_, k) => k % 4 === 0)) {
+    const { truth } = simulateRoast(sc);
+    // Second crack 20 s before drop: the hottest marks, right where the label rows used to sit.
+    const scMs = (truth.dropSec - 20) * 1000;
+    for (const [w, h] of [[340, 180], [360, 230], [620, 300]]) {
+      const model = modelAt(sc, sc.totalSec - 5, { scMs });
+      const scene = buildScene(model, { w, h, fontPx: w < 420 ? 11 : 12 });
+      const plates = scene.items.filter((i) => i.role === 'event-plate');
+      assert.ok(plates.length >= 3, `${sc.id}: labels drawn`);
+      const curve = scene.items.filter((i) => i.kind === 'line' && i.color === '#338ced' && !i.dash).flatMap((i) => i.pts);
+      const dots = scene.items.filter((i) => i.kind === 'dot').map((d) => [d.x, d.y]);
+      for (const p of plates) {
+        for (const [x, y] of [...curve, ...dots]) {
+          const inside = x > p.x && x < p.x + p.w && y > p.y && y < p.y + p.h;
+          assert.ok(!inside, `${sc.id} ${w}x${h}: a label covers the curve at (${x.toFixed(0)}, ${y.toFixed(0)})`);
+        }
+      }
+    }
+  }
+});

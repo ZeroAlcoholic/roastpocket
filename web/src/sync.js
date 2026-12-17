@@ -200,7 +200,7 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       : '';
     // Profile metrics (same definitions as the on-screen summary and Artisan).
     const p = chargeMs !== null && dropMs !== null
-      ? computeProfile(samples, { chargeMs, crackMs, yellowMs: b.yellow ? b.yellow.press_ms : null, dropMs })
+      ? computeProfile(samples, { chargeMs, crackMs, crack2Ms: b.crack2 ? b.crack2.press_ms : null, yellowMs: b.yellow ? b.yellow.press_ms : null, dropMs })
       : null;
     const v = (x) => (x === null || x === undefined || (typeof x === 'number' && !Number.isFinite(x)) ? '' : x);
     const r1 = (x) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(1)) : '');
@@ -212,7 +212,8 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       dry_pct: r1(p.phases && p.phases.drying && p.phases.drying.pct),
       maillard_pct: r1(p.phases && p.phases.maillard && p.phases.maillard.pct),
       dev_pct: r1(p.phases && p.phases.development && p.phases.development.pct),
-      ror_fc: v(p.rorAtFc), ror_drop: v(p.rorAtDrop), auc: v(p.auc), shape_flags: flags
+      ror_fc: v(p.rorAtFc), ror_drop: v(p.rorAtDrop), auc: v(p.auc), shape_flags: flags,
+      sc_s: p.sc ? Math.round(p.sc.sec) : '', sc_c: v(p.sc && p.sc.tempC)
     } : {};
     const amb = sessionMeta.ambient ? sessionMeta.ambient[b.batch] : null;
     if (amb) Object.assign(metrics, { amb_c: amb.tempC, amb_rh: amb.rhPct, amb_hpa: amb.hPa });
