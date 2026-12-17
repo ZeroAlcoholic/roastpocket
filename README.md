@@ -9,12 +9,10 @@
 
 1. **部署 Google Drive 專屬入口（5 分鐘，一次完成）**：
    照 **[apps-script/DEPLOY.md](apps-script/DEPLOY.md)** 把 [apps-script/Code.gs](apps-script/Code.gs) 貼上你的 Google Apps Script，設定 `SECRET`、`FOLDER_ID`、`SHEET_ID` 並發布為 Web App。
-2. **啟動本機網頁伺服器（或將 `web/` 直接部署至 GitHub Pages）**：
-   ```powershell
-   python -B web/dev_server.py 8600
-   ```
-   - 電腦開 `http://127.0.0.1:8600/`（可直接用設定內的「模擬訊號演練」先測試完整錄鍋、`.alog` 匯出與真實上傳 Google Drive）。
-   - Xperia X 開 `http://<電腦區網 IP>:8600/`（搭配 `chrome://flags` 開啟該網址為安全來源；放上 GitHub Pages HTTPS 後免設 flag 並可離線冷啟）。
+2. **手機開網頁**：Xperia X 的 Chrome 開 **https://zeroalcoholic.github.io/roastpocket/**，選「加到主畫面」。
+   - `main` 分支的 `web/` 一更新，GitHub Actions 先跑全部測試，通過才自動部署（`.github/workflows/pages.yml`）。
+   - 開過一次後可離線冷啟。
+   - 開發時可在電腦跑 `python -B web/dev_server.py 8600`，開 `http://127.0.0.1:8600/`，用設定內的「模擬訊號演練」測試。
 3. **一鍵驗證 Google Drive 連動與上機**：
    點網頁右上角 **「設定」** → 貼上 Apps Script 網址與 `SECRET` → 按 **「測試 Drive 連線與寫入」** 看到綠燈 **PASS**，即可接上 EL600 實測與烘豆。
 
@@ -76,8 +74,7 @@ python -B tools/archive/test_archive.py
 python -B -m unittest tools.gateway.test_gateway
 ```
 
-## 授權狀態（自用）
-- 本 repo 為私人、僅自用，不對外散布。
+## 授權
+- GPL-3.0-or-later，全文見 [LICENSE](LICENSE)。
 - `web/src/detect.js` 的 `checkTop`、`btBreak` 與 `ARTISAN_BTBREAK` 移植自 Artisan（GPL-3.0）。
-- `data/` 內含 WCH CH341 驅動程式檔案（廠商版權）。
-- 若改為公開或架成他人可用的網址：先加 GPL-3.0 `LICENSE` 檔，並移除 `data/` 內的驅動程式檔案。
+- `data/` 內的 WCH CH341 驅動程式為廠商原檔，不屬本專案授權範圍。
