@@ -1,4 +1,4 @@
-const CACHE_NAME = 'el600-pwa-v1';
+const CACHE_NAME = 'el600-pwa-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -11,7 +11,18 @@ const ASSETS = [
   './src/roast.js',
   './src/alog.js',
   './src/storage.js',
-  './src/sync.js'
+  './src/sync.js',
+  './src/assist.js',
+  './src/chart.js',
+  './src/detect.js',
+  './src/livepanel.js',
+  './src/profile.js',
+  './src/roastview.js',
+  './src/ror.js',
+  './src/knobs.js',
+  './src/plant.js',
+  './src/plausibility.js',
+  './src/weather.js'
 ];
 
 self.addEventListener('install', (event) => {

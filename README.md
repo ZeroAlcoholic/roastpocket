@@ -33,7 +33,11 @@ D:\Develop\coffee\
 │   ├── styles.css / sw.js / manifest.webmanifest
 │   ├── dev_server.py                      #   零依賴本機／區網測試伺服器
 │   ├── src/                               #   modbus, ch340, usb, roast, alog, storage, sync, app
-│   └── tests/el600.test.mjs               #   8 項單元與端到端整合測試（含 R2 實機資料與 Code.gs 對接）
+│   │                                      #   detect（入豆/下豆/回溫點偵測，移植 Artisan）、profile（每鍋指標/WCRC）
+│   │                                      #   chart/roastview/livepanel/assist（曲線與機旁畫面）、ror、knobs（火力/風門）
+│   │                                      #   simulate（77 條曲線）、plant（虛擬烘豆機＋故障注入）、plausibility（讀值合理性）
+│   │                                      #   weather（入豆時室外溫濕度，Open-Meteo）
+│   └── tests/                             #   el600 / analysis / ui / faults / ambient 五組測試
 │
 ├── apps-script/                           # ★ 第一階段：個人 Google Drive ＋「最新豆」試算表專屬入口
 │   ├── Code.gs                            #   ping / test_write / catalog / upload（HMAC 驗證＋冪等去重）
@@ -49,6 +53,8 @@ D:\Develop\coffee\
 │
 ├── android/                               # 第二階段保留：Android 原生 0.2 候選源碼與建置工具
 ├── tools/                                 # Windows 電腦端工具（gateway / artisan-settings / archive）
+│   ├── sim-report/build.mjs               #   產生模擬驗證報告 docs/simulation/（不進版控）
+│   └── fieldtest/                         #   V1–V4 手機實測頁（R1/R2 資料即由此產生）
 └── prototypes/                            # 早期 HTML 原型頁（含離線手記救援頁）與測試
 ```
 
@@ -57,7 +63,9 @@ D:\Develop\coffee\
 ## 本機回歸測試（專案根目錄執行）
 
 ```powershell
-node --test web/tests/el600.test.mjs
+node --test web/tests/el600.test.mjs web/tests/analysis.test.mjs web/tests/ui.test.mjs web/tests/faults.test.mjs web/tests/ambient.test.mjs
+node --test tools/fieldtest/core.test.js
+node tools/sim-report/build.mjs
 node prototypes/tests/test_architecture.mjs
 node prototypes/tests/test_handlog.mjs
 node prototypes/tests/test_planner.mjs

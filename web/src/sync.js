@@ -2,6 +2,8 @@
 // Uses Content-Type: text/plain;charset=utf-8 to avoid CORS OPTIONS preflight,
 // because Google Apps Script Web Apps do not serve CORS preflight responses.
 
+import { computeProfile } from './profile.js';
+
 const CFG_KEY = 'el600_sync_cfg_v1';
 const CATALOG_KEY = 'el600_bean_catalog_v1';
 
@@ -168,6 +170,7 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
     battery_start: samples.length ? samples[0].batteryPct : null,
     battery_end: samples.length ? samples[samples.length - 1].batteryPct : null,
     batches_count: batches.length,
+    ambient: sessionMeta.ambient || {},
     files_sha256: fileHashes
   };
   files['session.json'] = JSON.stringify(sessionInfo, null, 2) + '\n';
@@ -195,7 +198,26 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
     const dtrPct = (totalSec && crackSec !== '' && totalSec > 0)
       ? Number((((totalSec - crackSec) / totalSec) * 100).toFixed(1))
       : '';
+    // Profile metrics (same definitions as the on-screen summary and Artisan).
+    const p = chargeMs !== null && dropMs !== null
+      ? computeProfile(samples, { chargeMs, crackMs, yellowMs: b.yellow ? b.yellow.press_ms : null, dropMs })
+      : null;
+    const v = (x) => (x === null || x === undefined || (typeof x === 'number' && !Number.isFinite(x)) ? '' : x);
+    const r1 = (x) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(1)) : '');
+    const flags = p && p.shape ? ['crash', 'flick', 'stall', 'preFcBump'].filter((k) => p.shape[k] && p.shape[k].detected).join(' ') : '';
+    const metrics = p ? {
+      tp_s: v(p.tp && p.tp.sec), tp_c: v(p.tp && p.tp.tempC),
+      dry_s: v(p.dryEnd && p.dryEnd.sec), dry_src: v(p.dryEnd && p.dryEnd.source),
+      fc_c: v(p.fc && p.fc.tempC), dev_s: r1(p.devSec), dev_dt_c: v(p.devDeltaC),
+      dry_pct: r1(p.phases && p.phases.drying && p.phases.drying.pct),
+      maillard_pct: r1(p.phases && p.phases.maillard && p.phases.maillard.pct),
+      dev_pct: r1(p.phases && p.phases.development && p.phases.development.pct),
+      ror_fc: v(p.rorAtFc), ror_drop: v(p.rorAtDrop), auc: v(p.auc), shape_flags: flags
+    } : {};
+    const amb = sessionMeta.ambient ? sessionMeta.ambient[b.batch] : null;
+    if (amb) Object.assign(metrics, { amb_c: amb.tempC, amb_rh: amb.rhPct, amb_hpa: amb.hPa });
     return {
+      ...metrics,
       session_id: sessionMeta.sessionId,
       batch: b.batch,
       roast_date: new Date(b.charge ? b.charge.utc_ms : sessionMeta.startedUtc).toISOString().slice(0, 10),

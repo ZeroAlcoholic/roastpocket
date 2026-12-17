@@ -213,9 +213,15 @@ assert d['timeindex'][0] >= 0 and d['timeindex'][2] > d['timeindex'][1] > d['tim
 assert d['timeindex'][6] > d['timeindex'][2]
 assert d['weight'] == [350, 0, 'g']
 assert d['specialeventstype'] == [3]
+c = d['computed']
+assert c['CHARGE_BT'] == 105 and c['DRY_time'] == 30 and c['FCs_time'] == 60, c
+assert c['DROP_time'] == 80 and c['totaltime'] == 80 and c['finishphasetime'] == 20, c
+assert c['FCs_BT'] == 165 and c['DROP_BT'] == 185 and c['finish_phase_delta_temp'] == 20, c
+assert c['AUCbase'] == 100 and c['AUCbegin'] == 'TP' and c['AUC'] > 0, c
+assert not any(k.endswith('_ET') for k in c), c
 print('PY_ALOG_OK', len(d['timex']), d['timeindex'])
 `;
-  const out = execFileSync('python', ['-B', '-c', checkPy], { input: alog, encoding: 'utf8' });
+  const out = execFileSync('python', ['-B', '-c', checkPy], { input: alog, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
   assert.ok(out.includes('PY_ALOG_OK'));
 });
 
@@ -237,7 +243,7 @@ sig = hmac.new(b'${secret}', msg.encode('utf8'), hashlib.sha256).hexdigest()
 assert sig == b['sig'], (sig, b['sig'])
 print('PY_HMAC_OK')
 `;
-  const pyOut = execFileSync('python', ['-B', '-c', pyCheck], { input: JSON.stringify(body), encoding: 'utf8' });
+  const pyOut = execFileSync('python', ['-B', '-c', pyCheck], { input: JSON.stringify(body), encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } });
   assert.ok(pyOut.includes('PY_HMAC_OK'));
 
   // Verify postToBridge sends Content-Type: text/plain;charset=utf-8 (zero CORS preflight) & redirect: follow.
@@ -322,6 +328,11 @@ test('End-to-end integration: web/src/sync.js <-> apps-script/Code.gs (ping, tes
       getDataRange: () => ({ getValues: () => rows }),
       appendRow: (r) => rows.push([...r]),
       setFrozenRows: () => {},
+      getLastColumn: () => (rows.length ? rows[0].length : 0),
+      getRange: (row, col, nr, nc) => ({
+        getValues: () => [rows[row - 1].slice(col - 1, col - 1 + nc)],
+        setValues: (vals) => { for (let j = 0; j < nc; j++) rows[row - 1][col - 1 + j] = vals[0][j]; }
+      }),
       _rows: rows
     };
   };
@@ -404,7 +415,13 @@ test('End-to-end integration: web/src/sync.js <-> apps-script/Code.gs (ping, tes
       crack_s: 480,
       drop_s: 600,
       drop_c: 208.5,
-      dtr_pct: 20.0
+      dtr_pct: 20.0,
+      tp_s: 92,
+      tp_c: 88.4,
+      auc: 512,
+      shape_flags: 'crash',
+      amb_c: 19,
+      amb_rh: 94
     }]
   };
   const up1 = await postToBridge(cfg, 'upload', uploadPayload, mockFetch);
@@ -412,11 +429,41 @@ test('End-to-end integration: web/src/sync.js <-> apps-script/Code.gs (ping, tes
   assert.equal(up1.dedup, false);
   assert.equal(up1.rows_appended, 1);
   assert.equal(sheets.get('RoastLog')._rows.length, 2); // header + 1 row
+  const [hdr, row] = sheets.get('RoastLog')._rows;
+  assert.equal(hdr.length, row.length, 'header and row must have the same columns');
+  assert.deepEqual(hdr.slice(0, 3), ['session_id', 'batch', 'roast_date'], 'original columns keep their order');
+  assert.equal(row[hdr.indexOf('tp_s')], 92);
+  assert.equal(row[hdr.indexOf('shape_flags')], 'crash');
+  assert.equal(row[hdr.indexOf('amb_c')], 19);
+  assert.equal(row[hdr.indexOf('amb_hpa')], '', 'no pressure sent: empty cell');
+  assert.equal(row[hdr.indexOf('ror_fc')], '', 'missing metric is an empty cell');
 
   const up2 = await postToBridge(cfg, 'upload', uploadPayload, mockFetch);
   assert.equal(up2.ok, true);
   assert.equal(up2.dedup, true);
   assert.equal(sheets.get('RoastLog')._rows.length, 2); // STILL 2 rows, zero duplication!
+
+  // 4b. An older 16-column RoastLog is extended in place; a custom 17th column stops the upload.
+  const base16 = sheets.get('RoastLog')._rows[0].slice(0, 16);
+  sheets.set('RoastLog', makeSheet('RoastLog', [base16]));
+  const up3 = await postToBridge(cfg, 'upload', { ...uploadPayload, session_id: '2026-12-17_1400_001', summary_rows: [{ ...uploadPayload.summary_rows[0], session_id: '2026-12-17_1400_001' }] }, mockFetch);
+  assert.equal(up3.ok, true);
+  const [h3, r3] = sheets.get('RoastLog')._rows;
+  assert.equal(h3.length, r3.length);
+  assert.equal(r3[h3.indexOf('tp_s')], 92);
+  sheets.set('RoastLog', makeSheet('RoastLog', [[...base16, '我的備註']]));
+  await assert.rejects(
+    () => postToBridge(cfg, 'upload', { ...uploadPayload, session_id: '2026-12-17_1400_002', summary_rows: [{ ...uploadPayload.summary_rows[0], session_id: '2026-12-17_1400_002' }] }, mockFetch),
+    /第 17 欄表頭是「我的備註」/
+  );
+  assert.equal(sheets.get('RoastLog')._rows.length, 1, 'nothing written under a mismatched header');
+  // The refused upload left no receipt: after the sheet is fixed (here: an empty hand-made
+  // tab), the same upload is retried and its rows do arrive.
+  sheets.set('RoastLog', makeSheet('RoastLog', []));
+  const retry = await postToBridge(cfg, 'upload', { ...uploadPayload, session_id: '2026-12-17_1400_002', summary_rows: [{ ...uploadPayload.summary_rows[0], session_id: '2026-12-17_1400_002' }] }, mockFetch);
+  assert.equal(retry.dedup, false, 'a refused upload must not count as done');
+  assert.equal(sheets.get('RoastLog')._rows.length, 2, 'empty tab gets the header, then the row');
+  assert.equal(sheets.get('RoastLog')._rows[0][0], 'session_id');
 
   // 5. Wrong secret must be rejected
   await assert.rejects(

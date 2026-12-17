@@ -129,7 +129,6 @@ html, body {
 .m-label { display: block; font-size: 12px; color: var(--mute); }
 .m-val { font-size: 28px; font-weight: 800; }
 .mono { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
-.gold { color: var(--gold); }
 
 .coach {
   margin-top: 8px;
@@ -148,7 +147,7 @@ html, body {
   border-radius: 10px;
   padding: 4px;
 }
-#curveCanvas { display: block; width: 100%; height: 118px; }
+#curveCanvas { display: block; width: 100%; height: clamp(250px, 40vh, 430px); touch-action: none; }
 
 .bean-bar {
   display: flex;
@@ -180,29 +179,6 @@ html, body {
 }
 .g-unit { color: var(--mute); font-size: 13px; }
 
-.notch-panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.notch-row { display: flex; align-items: center; gap: 6px; }
-.notch-lbl { width: 38px; font-size: 13px; color: var(--mute); font-weight: 700; }
-.notch-btn {
-  flex: 1;
-  min-height: 38px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel2);
-  color: var(--text);
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-.notch-btn.active { background: var(--teal); border-color: var(--green); }
 
 .start-bar { display: flex; }
 .controls {
@@ -315,3 +291,210 @@ html, body {
   gap: 5px;
 }
 .outbox-item a { color: #6aa9ff; }
+
+/* --- Live assist: swatches, flow stepper, suggestion, phase bar, summary --- */
+:root { --bt: #338ced; --ror: #e76624; --st-good: #0aac23; --st-warn: #fbb315; --st-serious: #f18a59; }
+.sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin: 0 6px 3px 0; vertical-align: middle; }
+.sw.bt { background: var(--bt); }
+.sw.ror { background: var(--ror); }
+
+.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.flow li { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 2px; text-align: center; line-height: 1.15; color: var(--mute); min-height: 44px; }
+.flow .st-name { display: block; font-size: 13px; font-weight: 700; }
+.flow .st-time { display: block; font-size: 11px; font-variant-numeric: tabular-nums; min-height: 13px; }
+.flow li.done { color: var(--text); border-color: #2e5a47; }
+.flow li.next { color: var(--text); border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
+
+.act-btn.next:not(:disabled) { box-shadow: 0 0 0 3px var(--gold); }
+
+.suggest { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: #3a2c08; border: 2px solid var(--st-warn); }
+.suggest .sg-text { flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
+.suggest .sg-text b { font-size: 17px; color: #ffe3a3; }
+.suggest .sg-text span { font-size: 13px; color: #f3dcaa; font-variant-numeric: tabular-nums; }
+.suggest button { min-height: 52px; border-radius: 10px; border: 0; font: inherit; font-weight: 800; color: #fff; padding: 0 14px; cursor: pointer; }
+.suggest .sg-ok { background: #146949; font-size: 17px; }
+.suggest .sg-no { background: var(--slate); font-size: 14px; }
+
+.phasebar { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.pb-track { position: relative; display: flex; height: 26px; border-radius: 6px; overflow: hidden; gap: 2px; }
+.pb-seg { position: relative; display: flex; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; }
+.pb-seg em { font-style: normal; font-size: 12px; padding: 0 6px; color: var(--text); font-variant-numeric: tabular-nums; }
+.pb-seg.dry { background: #1d3a2f; }
+.pb-seg.mai { background: #2c5243; }
+.pb-seg.dev { background: #44705d; }
+.pb-seg.todo { background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255,255,255,0.08) 5px 7px); }
+.pb-target { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text); }
+.pb-eta { font-size: 13px; color: #cfe7da; margin-top: 4px; text-align: center; font-variant-numeric: tabular-nums; }
+
+.summary { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.summary h3 { margin: 0 0 6px; font-size: 16px; }
+.summary .flags { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.summary .fl { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding: 5px 8px; border-radius: 8px; background: var(--panel2); border-left: 4px solid var(--mute); }
+.summary .fl-i { font-weight: 800; width: 14px; text-align: center; }
+.summary .fl.good { border-left-color: var(--st-good); } .summary .fl.good .fl-i { color: var(--st-good); }
+.summary .fl.warning { border-left-color: var(--st-warn); } .summary .fl.warning .fl-i { color: var(--st-warn); }
+.summary .fl.serious { border-left-color: var(--st-serious); } .summary .fl.serious .fl-i { color: var(--st-serious); }
+.summary table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.summary .kv th { text-align: left; color: var(--mute); font-weight: 600; padding: 3px 6px 3px 0; width: 46%; }
+.summary .kv td { padding: 3px 0; }
+.summary .kv small { color: var(--mute); }
+.summary .phases { margin-top: 8px; }
+.summary .phases th, .summary .phases td { padding: 3px 4px; text-align: right; border-top: 1px solid var(--line); }
+.summary .phases th:first-child { text-align: left; }
+.summary .phases thead th { color: var(--mute); font-weight: 600; border-top: 0; }
+.plan-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+
+/* --- One-screen roasting layout (Xperia X: 360 x 640 CSS px) ---
+   Everything needed mid-roast (temperature, time, RoR, curve, next tap) fits without
+   scrolling: compact hero row, 3 x 2 action grid, bean bar only before CHARGE. */
+#app { padding: 6px 8px 10px; gap: 6px; }
+.stage { gap: 6px; }
+.hero { display: grid; grid-template-columns: 1.25fr 1fr; grid-template-areas: "bt m" "coach coach"; gap: 2px 8px; padding: 6px 10px; }
+.bt-wrap { grid-area: bt; text-align: left; }
+.bt-label { font-size: 12px; }
+.bt-val { font-size: clamp(40px, 12vw, 60px); color: var(--text); }
+.bt-sub { font-size: 11px; min-height: 14px; }
+.hero .metrics { grid-area: m; grid-template-columns: 1fr; margin-top: 0; padding-top: 0; border-top: 0; gap: 2px; align-content: center; }
+.hero .metric { text-align: right; display: flex; flex-direction: column; }
+.hero .m-label { font-size: 11px; }
+.hero .m-val { font-size: 24px; line-height: 1.1; }
+.hero .coach { grid-area: coach; margin-top: 4px; padding: 4px 6px; font-size: 12px; }
+.flow li { min-height: 36px; padding: 2px; }
+.flow li.next .st-name::before { content: '› '; color: var(--gold); }
+.flow li.done .st-name::before { content: '✓ '; color: var(--green); }
+#curveCanvas { height: clamp(200px, 34vh, 430px); }
+.controls { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.act-btn { min-height: 54px; font-size: 15px; padding: 6px 4px; }
+#btnYellow { order: 1; } #btnCrack { order: 2; } #btnUndo { order: 3; }
+#btnCharge { order: 4; } #btnDrop { order: 5; } #btnEnd { order: 6; }
+body.roasting .bean-bar { display: none; }
+.suggest { position: fixed; left: 8px; right: 8px; bottom: 132px; z-index: 30; max-width: 664px; margin: 0 auto; box-shadow: 0 6px 24px rgba(0,0,0,0.6); }
+.phasebar { padding: 4px 6px; }
+.pb-track { height: 22px; }
+.pb-eta { margin-top: 2px; font-size: 12px; }
+
+/* --- Motion: only on state changes, never on numbers; off for reduced-motion users --- */
+.chart-box { position: relative; overflow: hidden; }
+.head-pulse { position: absolute; left: 4px; top: 4px; width: 0; height: 0; pointer-events: none; }
+.head-pulse::after { content: ''; position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--bt); opacity: 0; animation: breathe 1s ease-out infinite; }
+.head-pulse.stale::after { animation: none; opacity: 0.9; border-color: var(--mute); border-style: dotted; }
+@keyframes breathe { 0% { transform: scale(0.45); opacity: 0.85; } 100% { transform: scale(1.35); opacity: 0; } }
+.suggest:not(.hidden) { animation: slide-up 260ms cubic-bezier(.2,.8,.2,1); }
+@keyframes slide-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.pb-seg { transition: width 700ms cubic-bezier(.2,.8,.2,1); }
+.pb-target { transition: left 700ms cubic-bezier(.2,.8,.2,1); }
+.pb-seg.dry { background: #4d4a2c; } .pb-seg.mai { background: #6e4f23; } .pb-seg.dev { background: #6a4126; }
+.pb-row { display: flex; align-items: center; gap: 6px; }
+.pb-row .pb-track { flex: 1; }
+.bean { width: 18px; height: 24px; flex: none; }
+.bean ellipse { fill: rgb(118,140,92); transition: fill 900ms linear; }
+.flow li.done { animation: settle 420ms ease-out; }
+@keyframes settle { 0% { transform: scale(1.08); background: #1f4436; } 100% { transform: none; } }
+.summary:not(.hidden) { animation: slide-up 300ms cubic-bezier(.2,.8,.2,1); }
+.sum-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::after { animation: none !important; transition: none !important; }
+}
+
+/* --- Landscape (primary on the stand): curve left, live rail right --- */
+@media (orientation: landscape) and (max-height: 520px) {
+  #app { max-width: none; height: 100vh; padding: 4px 6px; gap: 4px; }
+  .topbar { flex-wrap: nowrap; }
+  .topbar .btn-sm { min-height: 30px; padding: 2px 8px; }
+  #simBanner { display: none; }
+  .stage {
+    display: grid; min-height: 0; flex: 1;
+    grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr);
+    grid-template-rows: auto auto auto auto 1fr;
+    grid-template-areas: "chart hero" "chart phase" "chart bean" "chart knob" "chart ctrl";
+    gap: 4px 8px;
+  }
+  .chart-box { grid-area: chart; display: flex; }
+  #curveCanvas { height: 100%; min-height: 0; }
+  .hero { grid-area: hero; grid-template-areas: "bt m"; padding: 4px 8px; }
+  .hero .coach, .flow { display: none; }
+  .bt-val { font-size: 40px; }
+  .hero .m-val { font-size: 20px; }
+  .phasebar { grid-area: phase; }
+  .bean-bar { grid-area: bean; }
+  .knob-bar { grid-area: knob; }
+  .start-bar, .controls { grid-area: ctrl; align-self: end; }
+  .controls { grid-template-columns: repeat(2, 1fr); gap: 4px; }
+  .act-btn { min-height: 46px; font-size: 14px; }
+  #btnCharge { order: 1; } #btnDrop { order: 2; } #btnYellow { order: 3; } #btnCrack { order: 4; } #btnUndo { order: 5; } #btnEnd { order: 6; }
+  .suggest { left: auto; right: 8px; width: min(420px, 60vw); bottom: 12px; }
+  .summary { position: fixed; left: 6px; top: 40px; bottom: 6px; width: 60vw; z-index: 25; overflow: auto; box-shadow: 0 8px 30px rgba(0,0,0,0.6); }
+}
+/* Portrait: the summary is a bottom sheet over the controls. */
+@media (orientation: portrait) {
+  .summary { position: fixed; left: 6px; right: 6px; bottom: 6px; max-height: 62vh; overflow: auto; z-index: 25; box-shadow: 0 -8px 30px rgba(0,0,0,0.6); }
+}
+
+/* --- Knob bar (mechanical heat / air knobs, recorded by hand) --- */
+.knob-bar { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.knob { min-width: 0; display: grid; grid-template-columns: auto 40px minmax(0, 1fr) 40px; align-items: center; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 3px 4px; }
+.k-lbl { font-size: 12px; color: var(--mute); font-weight: 700; padding-left: 2px; }
+.knob button { min-height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; font-weight: 800; cursor: pointer; }
+.k-step { font-size: 20px; line-height: 1; }
+.k-val { position: relative; font-size: 20px; font-variant-numeric: tabular-nums; padding: 0 0 7px; }
+.k-num { display: block; line-height: 1.1; }
+/* Position gauge: where the knob sits in 0-100 (heat: usual 70-90 band behind it). */
+.k-gauge { position: absolute; left: 7px; right: 7px; bottom: 4px; height: 3px; border-radius: 2px; background: #1d3329; overflow: hidden; }
+.k-band { position: absolute; top: 0; bottom: 0; z-index: 1; background: rgba(234, 244, 238, 0.28); }
+.k-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--gold); transition: width 200ms ease-out; }
+.knob[data-kind="air"] .k-fill { background: #9db3a7; }
+.knob.unset .k-num { color: var(--mute); }
+.k-val.changed { animation: knob-flash 600ms ease-out; }
+@keyframes knob-flash { 0% { background: #2c5243; box-shadow: 0 0 0 2px var(--gold); } 100% { background: var(--panel2); box-shadow: none; } }
+.knob button:disabled { opacity: 0.35; }
+.knob.staged .k-val { color: var(--gold); border-color: var(--gold); }
+/* Picker: presets first (one tap, incl. fully closed / open), slider for anything between. */
+.k-pick { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; display: grid; gap: 8px; padding: 8px 10px 10px; border-radius: 12px; background: #10251d; border: 1px solid var(--gold); box-shadow: 0 8px 24px rgba(0,0,0,0.55); }
+.kp-head { display: flex; align-items: center; gap: 8px; }
+.kp-lbl { font-size: 13px; color: var(--mute); font-weight: 700; }
+.kp-val { font-size: 26px; font-variant-numeric: tabular-nums; color: var(--gold); min-width: 2.2em; }
+.kp-x { margin-left: auto; width: 40px; min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; }
+.kp-range { width: 100%; height: 32px; margin: 0; accent-color: var(--gold); }
+.kp-chips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.kp-chips button { min-height: 44px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.kp-chips button.end { background: #1b2f27; color: #ffe09e; font-size: 14px; }
+.kp-chips button.on { background: var(--teal); border-color: var(--green); color: var(--text); }
+.drill-bar { display: flex; gap: 4px; align-items: center; }
+.drill-tag { font-size: 12px; font-weight: 800; color: #ffe09e; white-space: nowrap; }
+/* The drill bar carries the "not real data" mark while a drill runs, so the banner row goes. */
+body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { display: none; }
+.drill-tag { padding: 3px 7px; border-radius: 6px; background: #8a621c; color: #fff3d6; }
+.drill-bar .btn-sm { background: #4a3510; border-color: #8a621c; color: #ffe09e; }
+@media (orientation: landscape) and (max-height: 520px) {
+  /* Rail budget at 336 px: hero, phase, knobs, 3 control rows and status must all fit. */
+  /* Narrow rail: the 火/風 label moves into the value box's corner. */
+  .knob { position: relative; grid-template-columns: 30px minmax(0, 1fr) 30px; padding: 2px 3px; gap: 3px; }
+  .k-lbl { position: absolute; left: 37px; top: 3px; z-index: 1; font-size: 10px; padding: 0; pointer-events: none; }
+  .knob button { min-height: 32px; font-size: 18px; }
+  .k-val { font-size: 17px; padding-left: 8px; }
+  .hero { padding: 2px 8px; }
+  .bt-label, .bt-sub { font-size: 11px; }
+  .bt-val { font-size: 34px; line-height: 1.05; }
+  .phasebar { padding: 2px 6px; }
+  .act-btn { min-height: 40px; }
+  .hero .m-label { font-size: 10.5px; line-height: 1.15; }
+  .hero .m-val { line-height: 1.1; }
+}
+
+/* --- Status line as a short notice (both orientations): set by setStatus, hidden after 4 s --- */
+.status-msg { position: fixed; left: 50%; transform: translateX(-50%); top: 6px; z-index: 30; max-width: calc(100vw - 24px); margin: 0; padding: 4px 10px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #07120e; border: 1px solid var(--gold); border-radius: 8px; pointer-events: none; opacity: 0; transition: opacity 250ms ease; min-height: 0; }
+.status-msg.fresh { opacity: 1; }
+
+/* --- Portrait one-screen budget during a roast (360 x 640) --- */
+@media (orientation: portrait) {
+  body.roasting #coachBar { display: none; }
+  /* Between batches the coach line already names the next step. */
+  body:not(.roasting) #flowSteps { display: none; }
+  #curveCanvas { height: clamp(190px, 31vh, 430px); }
+  .bt-val { font-size: clamp(38px, 11vw, 54px); line-height: 1.05; }
+  .knob button { min-height: 38px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  /* Over the chart's top-left corner instead of the top bar. */
+  .status-msg { left: 14px; top: 40px; transform: none; max-width: 56vw; font-size: 12px; padding: 3px 9px; }
+}

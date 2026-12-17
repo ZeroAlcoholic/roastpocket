@@ -134,6 +134,9 @@ function handleUpload_(cfg, payload, payloadSha) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    // Sheet first: a header problem must stop the upload before anything is written, or the
+    // receipt would mark the session as done and a retry would never append its rows.
+    var logSheet = summaryRows.length > 0 ? ensureLogSheet_(SpreadsheetApp.openById(cfg.sheetId), cfg.logTab) : null;
     var rootFolder = DriveApp.getFolderById(cfg.folderId);
     var sessionsFolder = getOrCreateSubfolder_(rootFolder, 'sessions');
     var sessionFolder = getOrCreateSubfolder_(sessionsFolder, sessionId);
@@ -161,12 +164,8 @@ function handleUpload_(cfg, payload, payloadSha) {
       sessionFolder.createFile(name, String(files[name]), MimeType.PLAIN_TEXT);
       written.push(name);
     }
-    sessionFolder.createFile('_receipt.txt', payloadSha + '\n', MimeType.PLAIN_TEXT);
-
     // Append batch summary rows to RoastLog tab.
-    if (summaryRows.length > 0) {
-      var ss = SpreadsheetApp.openById(cfg.sheetId);
-      var logSheet = ensureLogSheet_(ss, cfg.logTab);
+    if (logSheet) {
       var folderUrl = sessionFolder.getUrl();
       for (var i = 0; i < summaryRows.length; i++) {
         var r = summaryRows[i];
@@ -187,9 +186,12 @@ function handleUpload_(cfg, payload, payloadSha) {
           '', // cup_score (fill after resting)
           '', // notes
           folderUrl
-        ]);
+        ].concat(METRIC_COLUMNS.map(function (k) { return r[k] !== undefined ? r[k] : ''; })));
       }
     }
+
+    // Receipt last: it marks the whole upload (files and rows) as done.
+    sessionFolder.createFile('_receipt.txt', payloadSha + '\n', MimeType.PLAIN_TEXT);
 
     return {
       ok: true,
@@ -227,16 +229,40 @@ function readBeans_(ss, tabName) {
   return list;
 }
 
+// Profile metrics appended after the original 16 columns (same order as the values above).
+var BASE_COLUMNS = [
+  'session_id', 'batch', 'roast_date', 'bean_id', 'bean_name',
+  'in_g', 'out_g', 'loss_pct', 'charge_c', 'crack_s',
+  'drop_s', 'drop_c', 'dtr_pct', 'cup_score', 'notes', 'drive_folder_url'
+];
+var METRIC_COLUMNS = [
+  'tp_s', 'tp_c', 'dry_s', 'dry_src', 'fc_c', 'dev_s', 'dev_dt_c',
+  'dry_pct', 'maillard_pct', 'dev_pct', 'ror_fc', 'ror_drop', 'auc', 'shape_flags',
+  'amb_c', 'amb_rh', 'amb_hpa'
+];
+
 function ensureLogSheet_(ss, tabName) {
   var sheet = ss.getSheetByName(tabName);
-  if (!sheet) {
-    sheet = ss.insertSheet(tabName);
-    sheet.appendRow([
-      'session_id', 'batch', 'roast_date', 'bean_id', 'bean_name',
-      'in_g', 'out_g', 'loss_pct', 'charge_c', 'crack_s',
-      'drop_s', 'drop_c', 'dtr_pct', 'cup_score', 'notes', 'drive_folder_url'
-    ]);
+  var header = BASE_COLUMNS.concat(METRIC_COLUMNS);
+  if (!sheet || sheet.getLastColumn() === 0) {
+    // New tab, or an empty tab made by hand: write the header.
+    if (!sheet) sheet = ss.insertSheet(tabName);
+    sheet.appendRow(header);
     sheet.setFrozenRows(1);
+  } else {
+    // Values are written by position, so the existing header must be a prefix of ours.
+    // An older RoastLog is extended in place; any other header stops the upload with a reason.
+    var have = sheet.getLastColumn();
+    var current = sheet.getRange(1, 1, 1, have).getValues()[0];
+    for (var i = 0; i < have; i++) {
+      if (i >= header.length || String(current[i]) !== header[i]) {
+        throw new Error('RoastLog 第 ' + (i + 1) + ' 欄表頭是「' + current[i] + '」，預期「' + (header[i] || '（無）') +
+          '」。請把自訂欄位移到其他頁籤，或刪除 RoastLog 頁籤讓系統重建。');
+      }
+    }
+    if (have < header.length) {
+      sheet.getRange(1, have + 1, 1, header.length - have).setValues([header.slice(have)]);
+    }
   }
   return sheet;
 }

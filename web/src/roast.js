@@ -135,7 +135,12 @@ export class RoastStateMachine {
         this.lastEvent.event !== 'end' &&
         (confirmMs - this.lastEvent.confirm_ms) <= UNDO_WINDOW_MS;
     }
-    if (this.lastConfirmMs >= 0 && (confirmMs - this.lastConfirmMs) < DEBOUNCE_MS) {
+    // Double-tap guard: only between two marks of the same kind, or two non-knob marks.
+    // Knob notes are grouped by the knob bar and often sit right next to another mark
+    // (heat down just after first crack, crack just after a heat change), in both orders.
+    const prev = this.lastEvent ? this.lastEvent.event : null;
+    const guarded = prev === type || (!isKnobType(type) && !isKnobType(prev));
+    if (guarded && this.lastConfirmMs >= 0 && (confirmMs - this.lastConfirmMs) < DEBOUNCE_MS) {
       return false;
     }
     if (type === 'charge' || type === 'end') return !this.live;
@@ -146,7 +151,12 @@ export class RoastStateMachine {
     return false;
   }
 
-  record(type, { pressMs, confirmMs, utcMs, beanId = '', beanName = '', inG = null, value = null, note = '' }) {
+  record(type, { pressMs: pressRaw, confirmMs: confirmRaw, utcMs, beanId = '', beanName = '', inG = null, value = null, note = '' }) {
+    // Round once, here: events store whole ms, and the order check compares against the
+    // stored value. Comparing a raw 60000.6 with a stored 60001 would refuse a mark made
+    // at the same instant as the previous one (a flushed knob change and its trigger).
+    const pressMs = Math.round(pressRaw);
+    const confirmMs = Math.round(confirmRaw);
     const heldMs = Math.max(0, confirmMs - pressMs);
     if (!this.canDo(type, confirmMs, heldMs)) return null;
     const batch = type === 'charge' ? this.batch + 1 : this.batch;
@@ -214,7 +224,11 @@ export class RoastStateMachine {
 }
 
 // Reconstruct effective (undo-resolved) roast batches for summary & Artisan .alog export.
-export function extractBatches(events) {
+// Events with every undo applied (an undo removes the latest remaining non-end event).
+export const KNOB_TYPES = Object.freeze(['heat', 'air']);
+export const isKnobType = (type) => KNOB_TYPES.includes(type);
+
+export function effectiveEvents(events) {
   const effective = [];
   for (const ev of events) {
     if (ev.event === 'undo') {
@@ -225,8 +239,22 @@ export function extractBatches(events) {
       effective.push(ev);
     }
   }
+  return effective;
+}
+
+// Knob notes made while no batch is live (preheat, between batches) are settings for the
+// next batch: they go into that batch's startKnobs, not into the batch that already dropped.
+export function extractBatches(events) {
+  const effective = effectiveEvents(events);
   const byBatch = new Map();
+  const knobs = { heat: null, air: null };
+  let live = false;
   for (const ev of effective) {
+    const isKnob = isKnobType(ev.event);
+    if (isKnob && Number.isFinite(Number(ev.value))) knobs[ev.event] = Number(ev.value);
+    if (ev.event === 'charge') live = true;
+    if (ev.event === 'drop' || ev.event === 'end') live = false;
+    if (isKnob && !live) continue;
     if (!ev.batch || ev.batch <= 0) continue;
     if (!byBatch.has(ev.batch)) {
       byBatch.set(ev.batch, {
@@ -238,11 +266,13 @@ export function extractBatches(events) {
         yellow: null,
         crack: null,
         drop: null,
-        adjustments: []
+        adjustments: [],
+        startKnobs: null
       });
     }
     const b = byBatch.get(ev.batch);
     if (ev.event === 'charge') {
+      b.startKnobs = { ...knobs };
       b.charge = ev;
       b.beanId = ev.bean_id || '';
       b.beanName = ev.bean_name || '';

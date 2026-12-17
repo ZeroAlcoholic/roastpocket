@@ -24,3 +24,6 @@ android/build/
 Thumbs.db
 desktop.ini
 *.log
+
+# Generated reports (rebuild: node tools/sim-report/build.mjs)
+docs/simulation/

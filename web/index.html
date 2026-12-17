@@ -12,6 +12,11 @@
   <div id="app">
     <header class="topbar">
       <div class="top-left">
+        <div id="drillBar" class="drill-bar hidden" aria-label="演練控制">
+          <span class="drill-tag" title="模擬訊號演練，非實機數據">演練</span>
+          <button id="btnDrillCharge" class="btn-sm" type="button" aria-label="模擬：把豆子倒入虛擬烘豆機">豆入鍋</button>
+          <button id="btnDrillDrop" class="btn-sm" type="button" aria-label="模擬：把豆子倒出虛擬烘豆機">豆出鍋</button>
+        </div>
         <span id="usbPill" class="pill off">未連線</span>
         <button id="btnConnect" class="btn-sm primary" type="button">連 EL600</button>
       </div>
@@ -22,13 +27,13 @@
       </div>
     </header>
 
-    <div id="simBanner" class="banner warn hidden">模擬訊號演練模式（非實機數據）</div>
+    <div id="simBanner" class="banner warn hidden">演練（非實機數據）</div>
     <div id="alertBanner" class="banner err hidden"></div>
 
     <main class="stage">
       <section class="hero">
         <div class="bt-wrap">
-          <div class="bt-label" id="btLabel">機器溫度 BT</div>
+          <div class="bt-label" id="btLabel"><i class="sw bt"></i>機器溫度 BT</div>
           <div class="bt-val" id="btVal">---.-<span class="unit">°C</span></div>
           <div class="bt-sub" id="btSub">尚未收到有效讀值</div>
         </div>
@@ -38,16 +43,23 @@
             <span class="m-val mono" id="timerVal">00:00</span>
           </div>
           <div class="metric">
-            <span class="m-label">升溫率 30s OLS</span>
-            <span class="m-val mono gold" id="rorVal">--.-</span>
+            <span class="m-label"><i class="sw ror"></i>升溫率 °C/分</span>
+            <span class="m-val mono" id="rorVal">--.-</span>
           </div>
         </div>
-        <div class="coach" id="coachBar">按「開始場次」或接上 EL600 後開始記錄</div>
+        <div class="coach" id="coachBar">連 EL600 或開始場次</div>
       </section>
 
+      <div id="suggestBar" class="suggest hidden" role="alert"></div>
+
+      <ol id="flowSteps" class="flow" aria-label="烘焙流程"></ol>
+
       <section class="chart-box">
-        <canvas id="curveCanvas" width="600" height="160" aria-label="溫度曲線"></canvas>
+        <canvas id="curveCanvas" aria-label="豆溫與升溫率曲線（按住可查看數值）"></canvas>
+        <span id="headPulse" class="head-pulse hidden" aria-hidden="true"></span>
       </section>
+
+      <div id="phaseBar" class="phasebar hidden" aria-label="階段比例"></div>
 
       <section class="bean-bar">
         <select id="beanSelect" aria-label="選擇豆款">
@@ -55,27 +67,9 @@
         </select>
         <input id="inGram" type="number" inputmode="numeric" min="0" max="2000" step="10" value="400" aria-label="入豆克數">
         <span class="g-unit">g</span>
-        <button id="btnNotchToggle" class="btn-sm" type="button">火力/風門</button>
       </section>
 
-      <section id="notchPanel" class="notch-panel hidden">
-        <div class="notch-row">
-          <span class="notch-lbl">火力</span>
-          <button class="notch-btn" data-kind="heat" data-val="1" type="button">1</button>
-          <button class="notch-btn" data-kind="heat" data-val="2" type="button">2</button>
-          <button class="notch-btn" data-kind="heat" data-val="3" type="button">3</button>
-          <button class="notch-btn" data-kind="heat" data-val="4" type="button">4</button>
-          <button class="notch-btn" data-kind="heat" data-val="5" type="button">5</button>
-        </div>
-        <div class="notch-row">
-          <span class="notch-lbl">風門</span>
-          <button class="notch-btn" data-kind="air" data-val="1" type="button">1</button>
-          <button class="notch-btn" data-kind="air" data-val="2" type="button">2</button>
-          <button class="notch-btn" data-kind="air" data-val="3" type="button">3</button>
-          <button class="notch-btn" data-kind="air" data-val="4" type="button">4</button>
-          <button class="notch-btn" data-kind="air" data-val="5" type="button">5</button>
-        </div>
-      </section>
+      <section id="knobBar" class="knob-bar" aria-label="火力與風門（機械旋鈕，手動記錄）"></section>
 
       <section id="startBar" class="start-bar">
         <button id="btnStartSession" class="act-btn teal full" type="button">開始新場次（1 Hz 採集）</button>
@@ -87,10 +81,12 @@
         <button id="btnCharge" class="act-btn green hold" type="button">已入豆 · 長按</button>
         <button id="btnDrop" class="act-btn rust hold" type="button">已下豆 · 長按</button>
         <button id="btnUndo" class="act-btn slate" type="button">撤回</button>
-        <button id="btnEnd" class="act-btn danger hold" type="button">結束場次 · 長按</button>
+        <button id="btnEnd" class="act-btn danger hold" type="button" aria-label="結束場次（長按）">結束 · 長按</button>
       </section>
 
-      <div id="statusLog" class="status-msg">就緒。人手操作機器，軟體只讀溫度與記錄按鍵時刻。</div>
+      <section id="summaryCard" class="summary hidden" aria-live="polite"></section>
+
+      <div id="statusLog" class="status-msg">就緒</div>
     </main>
   </div>
 
@@ -120,6 +116,28 @@
     </div>
 
     <div class="card">
+      <h3>烘焙目標（畫在曲線上，留空則不畫）</h3>
+      <div class="plan-grid">
+        <label class="field"><span>目標入豆溫 °C</span><input id="planChargeC" type="number" inputmode="decimal" min="80" max="260" step="1"></label>
+        <label class="field"><span>目標下豆溫 °C</span><input id="planDropC" type="number" inputmode="decimal" min="150" max="260" step="0.5"></label>
+        <label class="field"><span>目標發展比 %</span><input id="planDtr" type="number" inputmode="decimal" min="5" max="40" step="0.5"></label>
+      </div>
+      <div class="row-btns"><button id="btnSavePlan" class="btn-sm primary" type="button">儲存目標</button></div>
+      <pre id="planDiag" class="diag"></pre>
+    </div>
+
+    <div class="card">
+      <h3>室外溫濕度（每鍋入豆時記錄）</h3>
+      <label class="field"><span>地點座標（約 1 km 精度即可）</span><input id="ambLoc" type="text" inputmode="decimal" placeholder="25.01, 121.46"></label>
+      <div class="row-btns">
+        <button id="btnAmbHere" class="btn-sm primary" type="button">用目前位置</button>
+        <button id="btnAmbSave" class="btn-sm" type="button">儲存</button>
+        <button id="btnAmbTest" class="btn-sm" type="button">試讀</button>
+      </div>
+      <pre id="ambDiag" class="diag"></pre>
+    </div>
+
+    <div class="card">
       <div class="card-head">
         <h3>2. 場次上傳佇列（Outbox）</h3>
         <button id="btnSyncAll" class="btn-sm primary" type="button">立即全部同步</button>
@@ -132,6 +150,7 @@
       <div id="sysInfo" class="sys-info">檢查中…</div>
       <div class="row-btns">
         <button id="btnToggleSim" class="btn-sm" type="button">開啟模擬訊號演練</button>
+        <label class="field"><span>演練故障情境（可在演練中切換）</span><select id="drillFault"></select></label>
         <button id="btnDownloadActive" class="btn-sm" type="button">匯出目前場次備份</button>
       </div>
     </div>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EL600 讀溫測試</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #111; color: #eee; }
+  header { padding: 8px 12px; font-size: 14px; color: #aaa; }
+  #temp { font-size: 96px; font-weight: bold; text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #temp.stale { color: #666; }
+  #elapsed { font-size: 28px; text-align: center; min-height: 1.3em; }
+  #status { text-align: center; font-size: 16px; min-height: 1.4em; padding: 4px 12px; }
+  #verdict { white-space: pre-wrap; font-size: 22px; padding: 12px; margin: 8px 12px; border-radius: 8px; }
+  #verdict:empty { display: none; }
+  #verdict.pass { background: #1f4d2b; }
+  #verdict.fail { background: #5a1f1f; }
+  #stats { font-size: 14px; padding: 4px 12px; color: #ccc; }
+  .row { display: flex; gap: 8px; padding: 6px 12px; }
+  button { flex: 1; min-height: 56px; font-size: 18px; border: 0; border-radius: 6px; background: #2d5a8a; color: #fff; }
+  button:disabled { background: #333; color: #777; }
+  #start { min-height: 80px; font-size: 24px; background: #2d7a4a; }
+  #full { min-height: 64px; font-size: 20px; }
+  #stop { min-height: 64px; font-size: 20px; background: #8a2d2d; }
+  #reconnect { min-height: 80px; font-size: 24px; background: #a8661c; }
+  button.minor { background: #444; min-height: 44px; font-size: 15px; }
+  #log { font-size: 12px; padding: 8px 12px; white-space: pre-wrap; color: #888; max-height: 25vh; overflow: auto; }
+</style>
+</head>
+<body>
+<header>EL600 讀溫測試｜<span id="devinfo">未連線</span></header>
+<div id="temp" class="stale">--.-</div>
+<div id="elapsed"></div>
+<div id="status"></div>
+<div class="row"><button id="start">開始 2 分鐘測試</button></div>
+<div class="row"><button id="full">整場記錄（正常烘豆時用）</button></div>
+<div class="row"><button id="stop" hidden>結束並傳到電腦</button></div>
+<div class="row"><button id="reconnect" hidden>重新連線</button></div>
+<div id="verdict"></div>
+<div id="stats"></div>
+<div class="row">
+  <button class="minor" data-mark="入豆">入豆</button>
+  <button class="minor" data-mark="一爆">一爆</button>
+  <button class="minor" data-mark="下豆">下豆</button>
+</div>
+<div class="row">
+  <button id="resend" class="minor" hidden>重傳到電腦</button>
+  <button id="sendprev" class="minor">傳上次的資料</button>
+</div>
+<div id="log"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

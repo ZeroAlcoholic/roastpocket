@@ -10,11 +10,16 @@ import {
   UNDO_WINDOW_MS,
   RoastStateMachine,
   computeOlsRor,
-  findTurningPoint,
   computeDevelopment,
-  extractBatches
+  extractBatches,
+  isKnobType
 } from './roast.js';
 import { buildAlog } from './alog.js';
+import { LiveAssist, loadPlan, savePlan } from './assist.js';
+import { PlausibilityGuard } from './plausibility.js';
+import { AmbientCache, loadLocation, saveLocation, parseLocation, formatAmbient } from './weather.js';
+import { KnobBar, currentKnobs } from './knobs.js';
+import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES } from './plant.js';
 import { LocalStore } from './storage.js';
 import {
   loadSyncConfig,
@@ -43,8 +48,12 @@ let savedSlot = -1;
 let lastOkSample = null;
 let consecutiveFailSec = 0;
 let simMode = false;
-let simTemp = 195.0;
-let refCurve = null; // Previous completed batch curve in current session
+let drill = null; // { plant, el600 } virtual roaster + faulty EL600 for drill mode
+let assist = null;
+let knobBar = null;
+const guard = new PlausibilityGuard();
+const ambient = new AmbientCache();
+let frozenShown = false;
 
 function fmtClock(sec) {
   const s = Math.max(0, Math.floor(sec));
@@ -59,8 +68,14 @@ function vibrate(pattern) {
   }
 }
 
+let statusTimer = null;
 function setStatus(msg) {
-  $('statusLog').textContent = msg;
+  const el = $('statusLog');
+  el.textContent = msg;
+  // Landscape shows the status as a short-lived notice over the chart (see styles.css).
+  el.classList.add('fresh');
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => el.classList.remove('fresh'), 4000);
 }
 
 function setAlert(msg) {
@@ -176,26 +191,25 @@ async function handleConnectClick() {
   }
 }
 
-function simRead(nowMs) {
-  if (roast.live && roast.chargeMs !== null) {
-    const sec = (nowMs - roast.chargeMs) / 1000;
-    if (sec < 75) {
-      // Rapid drop to turning point ~86°C
-      simTemp = Math.max(85.5, simTemp - (110 / 75));
-    } else if (sec < 480) {
-      // Maillard / steady ramp ~13 -> 8 °C/min
-      simTemp += (12 - (sec - 75) * 0.008) / 60;
-    } else {
-      // Development gentle decline
-      simTemp += 4.5 / 60;
-    }
-  } else {
-    // Preheat hover near 198°C
-    simTemp += (198 - simTemp) * 0.08;
-  }
-  const jitter = (Math.random() - 0.5) * 0.2;
-  const raw = Math.round((simTemp + jitter) * 10);
-  return { status: 'ok', raw257: raw, tempC: raw / 10, rttMs: 22, reason: '' };
+// Drill mode: a virtual roaster that follows the knob settings you record, read through a
+// virtual EL600 that can inject sensor, wire and link faults. Replies go through the real
+// Modbus parser, so the drill exercises the same path as the machine.
+function newDrill() {
+  const profile = $('drillFault') ? $('drillFault').value : 'clean';
+  const plant = new RoasterPlant({ batchG: selectedBean().inG || 400 });
+  // A drill recovered after a reload resumes from the last stored reading, so the virtual
+  // roaster does not restart cold (that would draw a false step in the curve).
+  const last = [...samples].reverse().find((s) => s.status === 'ok' && typeof s.tempC === 'number');
+  if (last) plant.resume(last.tempC, roast.live);
+  return { plant, el600: new FaultyEl600(profile, Date.now() % 100000) };
+}
+
+function simRead() {
+  if (!drill) drill = newDrill();
+  const k = currentKnobs(roast.events);
+  drill.plant.setKnobs({ heat: k.heat, air: k.air });
+  const r = pollVirtual(drill.plant, drill.el600);
+  return { status: r.status, raw257: r.raw257, tempC: r.tempC, rttMs: r.rttMs, reason: r.reason || '' };
 }
 
 // --- 1 Hz Monotonic Sampling Loop ---
@@ -222,7 +236,9 @@ async function startSession() {
   savedSlot = -1;
   lastOkSample = null;
   consecutiveFailSec = 0;
-  refCurve = null;
+  drill = simMode ? newDrill() : null;
+  guard.reset();
+  assist.resetSession();
 
   try {
     await store.saveSessionMeta(session);
@@ -232,7 +248,7 @@ async function startSession() {
   await acquireWakeLock();
   $('startBar').classList.add('hidden');
   $('controls').classList.remove('hidden');
-  setStatus(`場次 ${session.sessionId} 已開啟，1 Hz 採集中`);
+  setStatus('場次開始');
   refreshCatalogSilent();
   scheduleNextTick();
   paintUi();
@@ -267,13 +283,22 @@ async function runSlot() {
           powered: readBattery().powered
         };
         samples.push(missedRow);
+        assist.onSample(missedRow);
         store.putSample(missedRow).catch(() => {});
       }
       nextSlot = curSlot;
     }
 
     const slot = nextSlot++;
-    const res = simMode ? simRead(nowMono - activeSession.originMono) : await usb.queryOnce(400);
+    const res0 = simMode ? simRead() : await usb.queryOnce(400);
+    // Plausibility guard: CRC-valid but physically impossible readings become non-ok.
+    const g = guard.check({ status: res0.status, tempC: res0.tempC, tMs: nowMono - activeSession.originMono });
+    // The raw register value is kept (raw257) so the guard can be audited; tempC stays null.
+    const res = g.status === res0.status ? res0 : { ...res0, status: g.status, tempC: null, reason: g.note };
+    if (guard.frozen !== frozenShown) {
+      frozenShown = guard.frozen;
+      setAlert(frozenShown ? '讀值 45 秒未變，檢查探針' : '');
+    }
     if (!session || session.sessionId !== activeSession.sessionId) return;
 
     const doneMono = performance.now();
@@ -285,13 +310,14 @@ async function runSlot() {
       tMs,
       wallUtc: new Date().toISOString(),
       status: res.status,
-      raw257: res.status === 'ok' ? res.raw257 : null,
+      raw257: res.status === 'ok' || res.status === 'spike' || res.status === 'range' ? res.raw257 : null,
       tempC: res.status === 'ok' ? res.tempC : null,
       rttMs: res.rttMs,
       batteryPct: bat.pct,
       powered: bat.powered
     };
     samples.push(row);
+    assist.onSample(row);
 
     if (row.status === 'ok') {
       lastOkSample = row;
@@ -304,7 +330,7 @@ async function runSlot() {
       await store.putSample(row);
       savedSlot = slot;
     } catch (err) {
-      setAlert(`警告：第 ${slot} 秒本機寫入失敗 (${err.message})`);
+      setAlert(`第 ${slot} 秒寫入失敗：${err.message}`);
     }
 
     paintUi();
@@ -322,6 +348,8 @@ async function runSlot() {
 
 async function recordHumanEvent(type, { pressMono, confirmMono, value = null, note = '' }) {
   if (!session) return false;
+  // A knob change still grouping is recorded first, so the event order matches the touches.
+  if (!isKnobType(type) && type !== 'undo' && knobBar) knobBar.flush(confirmMono);
   const pressMs = Math.max(0, pressMono - session.originMono);
   const confirmMs = Math.max(pressMs, confirmMono - session.originMono);
   const bean = selectedBean();
@@ -338,7 +366,7 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   });
   if (!ev) {
     vibrate([60, 40, 60]);
-    setStatus('操作未生效（狀態不符或長按時間不足）');
+    setStatus('未記錄');
     return false;
   }
 
@@ -368,8 +396,15 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   };
   setStatus(labelMap[type] || '已記錄');
 
+  assist.syncRoast();
   if (type === 'drop') {
-    snapshotReferenceCurve();
+    const done = extractBatches(roast.events).find((b) => b.batch === ev.batch);
+    assist.showSummary(done);
+    assist.snapshotReference(ev.batch);
+  }
+  if (type === 'charge') {
+    $('summaryCard').classList.add('hidden');
+    captureAmbient(ev.batch).catch((err) => setAlert(`室外溫濕度未存：${err.message}`));
   }
   paintUi();
   drawCurve();
@@ -380,16 +415,18 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   return true;
 }
 
-function snapshotReferenceCurve() {
-  if (!roast.events.length || !samples.length) return;
-  const batches = extractBatches(roast.events);
-  const last = batches[batches.length - 1];
-  if (!last || !last.charge || !last.drop) return;
-  const start = last.charge.press_ms;
-  const end = last.drop.press_ms;
-  refCurve = samples
-    .filter((s) => s.status === 'ok' && s.tMs >= start && s.tMs <= end)
-    .map((s) => ({ relSec: (s.tMs - start) / 1000, tempC: s.tempC }));
+// Outdoor conditions for this batch, stored in the session record (survives reload and is
+// uploaded with the session). Without a location or network the batch simply has none.
+async function captureAmbient(batch) {
+  const s = session;
+  const loc = loadLocation();
+  if (!loc) return;
+  const reading = await ambient.get(loc);
+  if (!session || session.sessionId !== s.sessionId) return;
+  if (!reading) { setStatus(`室外溫濕度：${ambient.lastError}`); return; }
+  session.ambient = { ...(session.ambient || {}), [batch]: reading };
+  await store.saveSessionMeta(session);
+  paintUi();
 }
 
 function bindLongPress(button, type) {
@@ -424,7 +461,7 @@ function bindLongPress(button, type) {
     const rect = button.getBoundingClientRect();
     if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) {
       cancel();
-      setStatus('已滑出取消');
+      setStatus('已取消');
     }
   });
 
@@ -434,7 +471,7 @@ function bindLongPress(button, type) {
     const confirmMono = performance.now();
     cancel();
     if (confirmMono - pressMono < HOLD_MS) {
-      setStatus('請按住滿 0.9 秒再放開');
+      setStatus('按住 0.9 秒');
       vibrate(40);
       return;
     }
@@ -476,7 +513,7 @@ async function finalizeSession() {
 
   $('controls').classList.add('hidden');
   $('startBar').classList.remove('hidden');
-  setStatus(`場次 ${closingMeta.sessionId} 已封存本機（${batches.length} 鍋），嘗試自動上傳 Google Drive…`);
+  setStatus(`已封存 ${batches.length} 鍋，上傳中…`);
   await renderOutbox();
   await syncPendingOutbox();
 }
@@ -488,11 +525,11 @@ async function syncPendingOutbox() {
   updateOutboxBadge(pending.length);
   if (!pending.length) return;
   if (!cfg.url || !cfg.secret) {
-    setStatus(`本機已封存 ${pending.length} 場（尚未設定 Google Drive 連動，請到「設定」填寫）`);
+    setStatus(`${pending.length} 場待上傳（未設定 Drive）`);
     return;
   }
   if (!navigator.onLine) {
-    setStatus(`目前離線，${pending.length} 場已安全保存在本機，連上 Wi-Fi 將自動上傳`);
+    setStatus(`離線，${pending.length} 場待上傳`);
     return;
   }
 
@@ -515,9 +552,9 @@ async function syncPendingOutbox() {
   }
   await renderOutbox();
   if (okCount === pending.length) {
-    setStatus(`已全部上傳至 Google Drive（${okCount} 場）`);
+    setStatus(`已上傳 ${okCount} 場`);
   } else {
-    setStatus(`已上傳 ${okCount}/${pending.length} 場，未完成項目保留在本機佇列`);
+    setStatus(`已上傳 ${okCount}/${pending.length} 場`);
   }
 }
 
@@ -555,20 +592,27 @@ function paintUi() {
   if (latest && latest.status === 'ok') {
     btEl.innerHTML = `${latest.tempC.toFixed(1)}<span class="unit">°C</span>`;
     btEl.classList.remove('stale');
-    subEl.textContent = latest.rttMs !== null ? `即時有效 · RTT ${latest.rttMs} ms` : '即時有效';
+    const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
+    subEl.textContent = [latest.rttMs !== null ? `${latest.rttMs} ms` : '即時', amb ? `室外 ${formatAmbient(amb)}` : ''].filter(Boolean).join(' · ');
   } else {
     btEl.innerHTML = `---.-<span class="unit">°C</span>`;
     btEl.classList.add('stale');
     if (lastOkSample && session) {
       const ago = Math.max(1, Math.round((performance.now() - session.originMono - lastOkSample.tMs) / 1000));
-      subEl.textContent = `缺測（上次 ${lastOkSample.tempC.toFixed(1)} °C，距今 ${ago} 秒）`;
+      subEl.textContent = `缺測 ${ago} 秒（上次 ${lastOkSample.tempC.toFixed(1)}°）`;
     } else {
-      subEl.textContent = '尚未收到有效讀值';
+      subEl.textContent = '等待讀值';
     }
   }
 
+  // RoR is hidden while cold beans quench the probe (charge pending, or < TP + 30 s):
+  // a reading like -70 °C/min there is the probe, not the beans.
   const ror = computeOlsRor(samples, 30000);
-  $('rorVal').textContent = (latest && latest.status === 'ok' && ror !== null) ? ror.toFixed(1) : '--.-';
+  const tpNow = assist.detector.tp && roast.live && assist.detector.tp.tMs > roast.chargeMs ? assist.detector.tp : null;
+  const latestMs = latest ? latest.tMs : 0;
+  const quenched = (assist.pending && assist.pending.type === 'charge') ||
+    (roast.live && roast.chargeMs !== null && (!tpNow || latestMs < tpNow.tMs + 30000));
+  $('rorVal').textContent = (latest && latest.status === 'ok' && ror !== null && !quenched) ? ror.toFixed(1) : '--.-';
 
   const nowRelMs = session ? Math.max(0, performance.now() - session.originMono) : 0;
   if (session && roast.live && roast.chargeMs !== null) {
@@ -586,24 +630,24 @@ function paintUi() {
   // Coaching line: Turning Point / Development Time & DTR ETA / Between-batch timer
   const coach = $('coachBar');
   if (!session) {
-    coach.textContent = '按「開始新場次」或先連 EL600 即可開始記錄';
+    coach.textContent = '連 EL600 或開始場次';
   } else if (roast.live) {
     const dev = computeDevelopment(roast.chargeMs, roast.crackMs, nowRelMs);
     if (dev) {
       coach.textContent = `發展 ${fmtClock(dev.devSec)}｜發展比 ${dev.dtrPct.toFixed(1)}%（18%→${fmtClock(dev.eta18Sec)} · 20%→${fmtClock(dev.eta20Sec)}）`;
     } else {
-      const tp = findTurningPoint(samples, roast.chargeMs);
+      const tp = assist.detector.tp && assist.detector.tp.tMs > roast.chargeMs ? assist.detector.tp : null;
       if (tp) {
-        coach.textContent = `回溫點 ${tp.tempC.toFixed(1)} °C @ ${fmtClock(tp.elapsedSec)}${roast.yellowMs ? ' · 已轉黃' : ''}`;
+        coach.textContent = `回溫點 ${tp.tempC.toFixed(1)} °C @ ${fmtClock((tp.tMs - roast.chargeMs) / 1000)}${roast.yellowMs ? ' · 已轉黃' : ''}`;
       } else {
-        coach.textContent = `第 ${roast.batch} 鍋烘焙中 · 等待回溫點`;
+        coach.textContent = `第 ${roast.batch} 鍋 · 等回溫點`;
       }
     }
   } else if (roast.lastDropMs !== null) {
     const gap = Math.round((nowRelMs - roast.lastDropMs) / 1000);
-    coach.textContent = `已完成 ${roast.batch} 鍋 · 距下豆 ${fmtClock(gap)} · 核對下一袋後長按「已入豆」`;
+    coach.textContent = `第 ${roast.batch} 鍋完成 · 下豆後 ${fmtClock(gap)}`;
   } else {
-    coach.textContent = '預熱中 · 核對豆款與克數後，入豆當下長按「已入豆」';
+    coach.textContent = '預熱中';
   }
 
   // Button states
@@ -617,85 +661,19 @@ function paintUi() {
     ? UNDO_WINDOW_MS - (nowRelMs - roast.lastEvent.confirm_ms)
     : -1;
   const canUndo = active && undoLeftMs >= 0;
-  $('btnUndo').disabled = !canUndo;
+  // A knob change that is still grouping can always be taken back.
+  $('btnUndo').disabled = !canUndo && !(knobBar && knobBar.hasPending());
   $('btnUndo').textContent = canUndo ? `撤回 (${Math.ceil(undoLeftMs / 1000)}s)` : '撤回';
 
   const dropUndoActive = roast.lastEvent && roast.lastEvent.event === 'drop' && undoLeftMs >= 0;
   $('btnEnd').disabled = !active || roast.live || dropUndoActive;
+  knobBar.update(roast.events, active);
+  $('drillBar').classList.toggle('hidden', !(simMode && active));
+  document.body.classList.toggle('drilling', simMode && active);
 }
 
 function drawCurve() {
-  const canvas = $('curveCanvas');
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-
-  // Subtle horizontal grid at 100 / 150 / 200 °C
-  ctx.strokeStyle = '#1b352a';
-  ctx.lineWidth = 1;
-  const minT = 20;
-  const maxT = 240;
-  const yOf = (t) => h - ((Math.max(minT, Math.min(maxT, t)) - minT) / (maxT - minT)) * (h - 14) - 7;
-  for (const temp of [100, 150, 200]) {
-    const y = yOf(temp);
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    ctx.fillStyle = '#5e7e6e';
-    ctx.font = '11px monospace';
-    ctx.fillText(`${temp}°`, 4, y - 3);
-  }
-
-  // Visible window: active batch (from charge) or last 600s
-  const startMs = (roast.live && roast.chargeMs !== null)
-    ? roast.chargeMs
-    : (samples.length ? Math.max(0, samples[samples.length - 1].tMs - 600000) : 0);
-  const endMs = samples.length ? Math.max(startMs + 120000, samples[samples.length - 1].tMs) : startMs + 120000;
-  const xOf = (ms) => ((ms - startMs) / (endMs - startMs)) * (w - 16) + 8;
-
-  // Optional ghost reference curve from previous batch
-  if (roast.live && refCurve && refCurve.length > 1) {
-    ctx.strokeStyle = 'rgba(106, 169, 255, 0.45)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    refCurve.forEach((p, idx) => {
-      const x = xOf(startMs + p.relSec * 1000);
-      const y = yOf(p.tempC);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // Live BT line (strictly broken across any gap)
-  ctx.strokeStyle = '#3ecf8e';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  let penDown = false;
-  for (let i = 0; i < samples.length; i++) {
-    const s = samples[i];
-    if (s.tMs < startMs) continue;
-    if (s.status !== 'ok' || s.tempC === null) {
-      penDown = false;
-      continue;
-    }
-    const x = xOf(s.tMs);
-    const y = yOf(s.tempC);
-    if (!penDown) { ctx.moveTo(x, y); penDown = true; }
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-
-  // Event markers
-  for (const ev of roast.events) {
-    if (ev.press_ms < startMs || ev.press_ms > endMs) continue;
-    if (!['charge', 'yellow', 'crack', 'drop'].includes(ev.event)) continue;
-    const x = xOf(ev.press_ms);
-    ctx.strokeStyle = ev.event === 'crack' ? '#ffca74' : '#80c4a8';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-  }
+  assist.paint();
 }
 
 // --- Settings Drawer & Backup Helpers ---
@@ -791,11 +769,62 @@ async function boot() {
   await store.init();
   populateCatalog(loadCachedCatalog().beans);
 
+  assist = new LiveAssist({
+    $,
+    getSamples: () => samples,
+    getRoast: () => roast,
+    getSession: () => session,
+    nowMs: () => (session ? Math.max(0, performance.now() - session.originMono) : 0),
+    // A tapped suggestion is recorded as a human event at the detected moment.
+    record: (type, tMs, note) => {
+      if (!session) return;
+      recordHumanEvent(type, { pressMono: session.originMono + tMs, confirmMono: performance.now(), note });
+    }
+  });
+  const plan = loadPlan();
+  $('planDropC').value = plan.targetDropC || '';
+  $('planChargeC').value = plan.targetChargeC || '';
+  $('planDtr').value = plan.targetDtr || 20;
+  const showLoc = () => {
+    const loc = loadLocation();
+    $('ambLoc').value = loc ? `${loc.lat}, ${loc.lon}` : '';
+    $('ambDiag').textContent = loc ? '已設定' : '未設定（不抓天氣）';
+  };
+  showLoc();
+  $('btnAmbHere').onclick = () => {
+    if (!navigator.geolocation) { $('ambDiag').textContent = '此瀏覽器無定位'; return; }
+    $('ambDiag').textContent = '定位中…';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { saveLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude }); showLoc(); },
+      (err) => { $('ambDiag').textContent = `定位失敗：${err.message}`; },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
+    );
+  };
+  $('btnAmbSave').onclick = () => {
+    const text = $('ambLoc').value.trim();
+    if (!text) { saveLocation(null); showLoc(); return; }
+    const loc = parseLocation(text);
+    if (!loc) { $('ambDiag').textContent = '格式：緯度, 經度（例 25.01, 121.46）'; return; }
+    saveLocation(loc);
+    showLoc();
+  };
+  $('btnAmbTest').onclick = async () => {
+    $('ambDiag').textContent = '讀取中…';
+    const r = await ambient.get(loadLocation());
+    $('ambDiag').textContent = r ? `室外 ${r.tempC.toFixed(1)}° · 濕度 ${r.rhPct}% · ${r.hPa} hPa` : `失敗：${ambient.lastError}`;
+  };
+
+  $('btnSavePlan').onclick = () => {
+    assist.plan = savePlan({ targetDropC: $('planDropC').value, targetChargeC: $('planChargeC').value, targetDtr: $('planDtr').value });
+    $('planDiag').textContent = '已儲存';
+    drawCurve();
+  };
+
   usb = new El600UsbClient({
     onStatus: () => updateUsbPill(),
     onDisconnect: (reason) => {
       updateUsbPill();
-      setStatus(`USB 中斷（${reason}），計時與按鍵照常運作`);
+      setStatus(`USB 中斷：${reason}`);
     }
   });
 
@@ -804,22 +833,23 @@ async function boot() {
   $('btnStartSession').onclick = startSession;
   $('btnYellow').onclick = () => recordHumanEvent('yellow', { pressMono: performance.now(), confirmMono: performance.now() });
   $('btnCrack').onclick = () => recordHumanEvent('crack', { pressMono: performance.now(), confirmMono: performance.now() });
-  $('btnUndo').onclick = () => recordHumanEvent('undo', { pressMono: performance.now(), confirmMono: performance.now() });
+  $('btnUndo').onclick = () => {
+    if (knobBar.cancelPending()) { setStatus('已取消'); return; }
+    recordHumanEvent('undo', { pressMono: performance.now(), confirmMono: performance.now() });
+  };
   bindLongPress($('btnCharge'), 'charge');
   bindLongPress($('btnDrop'), 'drop');
   bindLongPress($('btnEnd'), 'end');
 
-  $('btnNotchToggle').onclick = () => $('notchPanel').classList.toggle('hidden');
-  document.querySelectorAll('.notch-btn').forEach((btn) => {
-    btn.onclick = () => {
-      if (!session) { setStatus('請先開始場次再記錄火力／風門'); return; }
-      const kind = btn.dataset.kind;
-      const val = Number(btn.dataset.val);
-      document.querySelectorAll(`.notch-btn[data-kind="${kind}"]`).forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      recordHumanEvent(kind, { pressMono: performance.now(), confirmMono: performance.now(), value: val });
-    };
-  });
+  knobBar = new KnobBar($('knobBar'), (kind, value, pressMono, confirmMono = performance.now()) => {
+    if (!session) { setStatus('先開始場次'); return; }
+    recordHumanEvent(kind, { pressMono, confirmMono, value });
+  }, () => performance.now(), () => paintUi());
+  const faultSel = $('drillFault');
+  faultSel.innerHTML = Object.entries(FAULT_PROFILES).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
+  faultSel.onchange = () => { if (drill) drill.el600.setProfile(faultSel.value); };
+  $('btnDrillCharge').onclick = () => { if (drill) { drill.plant.charge(selectedBean().inG || 400); setStatus('演練：已倒入豆'); } };
+  $('btnDrillDrop').onclick = () => { if (drill) { drill.plant.drop(); setStatus('演練：已倒出豆'); } };
 
   $('btnSettings').onclick = openDrawer;
   $('btnCloseDrawer').onclick = closeDrawer;
@@ -900,11 +930,18 @@ async function boot() {
       session = { ...prev, originMono: performance.now() - lastT };
       samples = prevSamples;
       roast.replay(prevEvents);
+      assist.replaySamples(prevSamples);
+      if (prev.simulated) {
+        // A drill session must resume as a drill, never by reading USB.
+        simMode = true;
+        $('simBanner').classList.remove('hidden');
+        $('btnToggleSim').textContent = '關閉模擬訊號演練';
+      }
       nextSlot = prevSamples.length ? prevSamples[prevSamples.length - 1].slot + 1 : 0;
       savedSlot = nextSlot - 1;
       $('startBar').classList.add('hidden');
       $('controls').classList.remove('hidden');
-      setStatus(`已接續前次未結束場次 ${prev.sessionId}（已讀回 ${prevSamples.length} 秒資料）`);
+      setStatus(`已接續場次（${prevSamples.length} 秒）`);
       scheduleNextTick();
     }
   }

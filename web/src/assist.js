@@ -1,0 +1,265 @@
+// Live assist: wires detection, the chart, the flow panels and the batch summary to the
+// app's state. app.js owns sampling, storage and the roast state machine; this module
+// only reads that state through the getters it is given and calls back for one action:
+// recording a human-confirmed event.
+
+import { EventDetector } from './detect.js';
+import { olsRorSeries } from './ror.js';
+import { computeProfile, compareToReference, DRY_END_C } from './profile.js';
+import { buildChartModel } from './roastview.js';
+import { buildScene, paintCanvas } from './chart.js';
+import { renderStepper, renderPhaseBar, renderSuggestion, renderSummary } from './livepanel.js';
+import { knobMarks } from './knobs.js';
+
+const PLAN_KEY = 'el600.plan';
+const SUGGEST_TTL_MS = 90000;
+
+export function loadPlan() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PLAN_KEY) || '{}');
+    return { targetDropC: Number(p.targetDropC) || null, targetChargeC: Number(p.targetChargeC) || null, targetDtr: Number(p.targetDtr) || 20 };
+  } catch (_e) {
+    return { targetDropC: null, targetChargeC: null, targetDtr: 20 };
+  }
+}
+
+export function savePlan(p) {
+  localStorage.setItem(PLAN_KEY, JSON.stringify(p));
+  return loadPlan();
+}
+
+export class LiveAssist {
+  // deps: { $, getSamples, getRoast, getSession, nowMs, record(type, pressMs, note) }
+  constructor(deps) {
+    this.d = deps;
+    this.detector = new EventDetector();
+    this.pending = null;      // current suggestion awaiting a tap
+    this.dismissed = new Set();
+    this.detectedLog = [];    // every detection, for the summary note
+    this.ref = null;          // reference batch { bt, ror, label, totalSec }
+    this.cursorSec = null;
+    this.cursorTimer = null;
+    this.plan = loadPlan();
+    this.lastSummaryBatch = 0;
+    this._bindCursor();
+  }
+
+  resetSession() {
+    this.detector.reset();
+    this.pending = null;
+    this.dismissed.clear();
+    this.detectedLog = [];
+    this.ref = null;
+    this.lastSummaryBatch = 0;
+    this.d.$('summaryCard').classList.add('hidden');
+  }
+
+  // Rebuild detector state from stored samples after a page reload.
+  replaySamples(samples) {
+    this.detector.reset();
+    for (const s of samples) this.detector.push(s);
+    this.syncRoast();
+    this.pending = null;
+  }
+
+  onSample(row) {
+    const found = this.detector.push(row);
+    const roast = this.d.getRoast();
+    for (const f of found) {
+      if (f.type === 'tp') continue;
+      this.detectedLog.push({ ...f, batch: roast.batch + (f.type === 'charge' ? 1 : 0) });
+      const wanted = (f.type === 'charge' && !roast.live) || (f.type === 'drop' && roast.live);
+      if (wanted && !this.dismissed.has(`${f.type}@${f.tMs}`)) {
+        this.pending = f;
+        if (navigator.vibrate) { try { navigator.vibrate([80, 60, 80]); } catch (_e) {} }
+      }
+    }
+    if (this.pending && this.d.nowMs() - this.pending.atMs > SUGGEST_TTL_MS) this.dropSuggestion(this.pending);
+  }
+
+  // Dismissed or expired: the detector forgets its unconfirmed step, then follows the
+  // confirmed roast state again (otherwise it would never suggest the real event).
+  dropSuggestion(s) {
+    this.dismissed.add(`${s.type}@${s.tMs}`);
+    this.pending = null;
+    this.detector.forget(s.type);
+    this.syncRoast();
+  }
+
+  // Call after every human event (and undo) so detection follows the confirmed state.
+  syncRoast() {
+    const r = this.d.getRoast();
+    this.detector.syncFromRoast({ live: r.live, chargeMs: r.chargeMs, crackMs: r.crackMs, lastDropMs: r.lastDropMs });
+    if (this.pending && ((this.pending.type === 'charge' && r.live) || (this.pending.type === 'drop' && !r.live))) this.pending = null;
+  }
+
+  // Snapshot the batch that just dropped as the reference for the next one.
+  snapshotReference(batchNo) {
+    const r = this.d.getRoast();
+    const samples = this.d.getSamples();
+    const start = r.events.filter((e) => e.event === 'charge').map((e) => e.press_ms).pop();
+    const end = r.lastDropMs;
+    if (start == null || end == null) return;
+    const seg = samples.filter((s) => s.tMs >= start - 30000 && s.tMs <= end);
+    const ror = olsRorSeries(seg);
+    const tp = this.detector.tp;
+    const rorFrom = tp && tp.tMs > start ? tp.tMs + 30000 : start + 120000;
+    this.ref = {
+      label: `參考 #${batchNo}`,
+      totalSec: (end - start) / 1000,
+      bt: seg.filter((s) => s.tMs >= start && s.status === 'ok').map((s) => ({ sec: (s.tMs - start) / 1000, tempC: s.tempC })),
+      ror: ror.filter((p) => p.tMs >= rorFrom && p.ror !== null).map((p) => ({ sec: (p.tMs - start) / 1000, ror: p.ror }))
+    };
+  }
+
+  batchProfile(chargeMs, crackMs, yellowMs, dropMs) {
+    const samples = this.d.getSamples();
+    return computeProfile(samples, { chargeMs, crackMs, yellowMs, dropMs, endMs: dropMs ?? this.d.nowMs() });
+  }
+
+  paint() {
+    const $ = this.d.$;
+    const r = this.d.getRoast();
+    const session = this.d.getSession();
+    const samples = this.d.getSamples();
+    const nowMs = this.d.nowMs();
+    const charged = r.live && r.chargeMs !== null;
+    document.body.classList.toggle('roasting', charged);
+
+    // Slice to the visible span before computing RoR: O(window), not O(session).
+    const winFrom = charged ? r.chargeMs - 60000 : nowMs - 240000;
+    const vis = samples.filter((s) => s.tMs >= winFrom);
+    const ror = olsRorSeries(vis);
+    const rorNow = ror.length ? ror[ror.length - 1].ror : null;
+    const tp = charged && this.detector.tp && this.detector.tp.tMs > r.chargeMs ? this.detector.tp : null;
+    let dryEndAuto = null;
+    if (charged && tp && r.yellowMs === null) {
+      const s = vis.find((x) => x.tMs > tp.tMs && x.status === 'ok' && x.tempC >= DRY_END_C);
+      if (s) dryEndAuto = { tMs: s.tMs, tempC: s.tempC };
+    }
+
+    // Chart (device-pixel sharp, sized to its box).
+    const canvas = $('curveCanvas');
+    const dpr = window.devicePixelRatio || 1;
+    const cw = canvas.clientWidth || 360;
+    const ch = canvas.clientHeight || 280;
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+    }
+    const model = buildChartModel({
+      samples: vis,
+      ror,
+      nowMs,
+      chargeMs: charged ? r.chargeMs : null,
+      dryEndMs: charged ? r.yellowMs : null,
+      fcMs: charged ? r.crackMs : null,
+      dropMs: null,
+      tp,
+      dryEndAuto,
+      pending: this.pending ? [this.pending] : [],
+      ref: charged ? this.ref : null,
+      targetDropC: this.plan.targetDropC,
+      targetChargeC: this.plan.targetChargeC,
+      rorNow,
+      knobs: knobMarks(r.events),
+      cursorSec: this.cursorSec
+    });
+    this.scene = buildScene(model, { w: cw, h: ch, fontPx: cw < 420 ? 11 : 12 });
+    paintCanvas(canvas.getContext('2d'), this.scene, dpr);
+    // Live head: a CSS ring over the newest point breathes while readings arrive and goes
+    // still when the latest reading is older than 2.5 s (stale data must look different).
+    const pulse = $('headPulse');
+    const head = this.scene.head;
+    const fresh = head && nowMs - head.tMs <= 2500 && samples.length && samples[samples.length - 1].status === 'ok';
+    if (head) {
+      pulse.style.transform = `translate(${head.x.toFixed(1)}px, ${head.y.toFixed(1)}px)`;
+      pulse.classList.remove('hidden');
+      pulse.classList.toggle('stale', !fresh);
+    } else {
+      pulse.classList.add('hidden');
+    }
+
+    // Flow stepper + phase bar.
+    const nowSec = charged ? (nowMs - r.chargeMs) / 1000 : null;
+    const next = renderStepper($('flowSteps'), {
+      sessionOpen: !!session,
+      live: r.live,
+      charged,
+      tpSec: tp ? (tp.tMs - r.chargeMs) / 1000 : null,
+      dryEndSec: charged && r.yellowMs !== null ? (r.yellowMs - r.chargeMs) / 1000 : null,
+      dryEndAuto: dryEndAuto ? (dryEndAuto.tMs - r.chargeMs) / 1000 : null,
+      fcSec: charged && r.crackMs !== null ? (r.crackMs - r.chargeMs) / 1000 : null,
+      dropped: false,
+      nowSec
+    });
+    for (const [id, key] of [['btnCharge', 'charge'], ['btnYellow', 'yellow'], ['btnCrack', 'crack'], ['btnDrop', 'drop']]) {
+      $(id).classList.toggle('next', next === key || (next === 'tp' && key === 'yellow'));
+    }
+    const deMs = r.yellowMs ?? (dryEndAuto ? dryEndAuto.tMs : null);
+    renderPhaseBar($('phaseBar'), charged ? {
+      totalSec: nowSec,
+      deSec: deMs !== null && charged ? (deMs - r.chargeMs) / 1000 : null,
+      fcSec: r.crackMs !== null ? (r.crackMs - r.chargeMs) / 1000 : null,
+      targetDtr: this.plan.targetDtr,
+      dropped: false,
+      tempC: samples.length && samples[samples.length - 1].status === 'ok' ? samples[samples.length - 1].tempC : undefined
+    } : null);
+
+    // Suggestion bar.
+    const p = this.pending;
+    renderSuggestion($('suggestBar'), p ? { ...p, agoSec: (nowMs - p.tMs) / 1000 } : null, {
+      onConfirm: (s) => {
+        this.pending = null;
+        this.d.record(s.type, s.tMs, `auto-detect:${s.method}`);
+      },
+      onDismiss: (s) => {
+        this.dropSuggestion(s);
+        this.paint();
+      }
+    });
+    return { rorNow, tp };
+  }
+
+  // Post-drop summary card for the batch that just finished.
+  showSummary(batch) {
+    if (!batch || !batch.charge || !batch.drop) return null;
+    const c = batch.charge.press_ms;
+    const d = batch.drop.press_ms;
+    const p = this.batchProfile(c, batch.crack ? batch.crack.press_ms : null, batch.yellow ? batch.yellow.press_ms : null, d);
+    const curve = this.d.getSamples().filter((s) => s.status === 'ok' && s.tMs >= c && s.tMs <= d).map((s) => ({ sec: (s.tMs - c) / 1000, tempC: s.tempC }));
+    const refDelta = this.ref && this.ref.label !== `參考 #${batch.batch}` ? compareToReference(curve, this.ref.bt) : null;
+    const notes = [];
+    for (const k of ['charge', 'drop']) {
+      const det = this.detectedLog.filter((x) => x.type === k && Math.abs(x.tMs - (k === 'charge' ? c : d)) <= 60000).pop();
+      if (det) {
+        const diff = ((k === 'charge' ? c : d) - det.tMs) / 1000;
+        notes.push(`${k === 'charge' ? '入豆' : '下豆'} ${Math.abs(diff) < 1 ? '一致' : `${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(0)}s`}`);
+      }
+    }
+    const session = this.d.getSession();
+    const amb = session && session.ambient ? session.ambient[batch.batch] : null;
+    renderSummary(this.d.$('summaryCard'), p, { title: `第 ${batch.batch} 鍋 · ${batch.beanName || batch.beanId || '未指定豆款'}`, refDelta, detectedNote: notes.join('、'), ambient: amb });
+    this.lastSummaryBatch = batch.batch;
+    return p;
+  }
+
+  _bindCursor() {
+    const canvas = this.d.$('curveCanvas');
+    const move = (e) => {
+      if (!this.scene) return;
+      const rect = canvas.getBoundingClientRect();
+      this.cursorSec = this.scene.secAtX(e.clientX - rect.left);
+      clearTimeout(this.cursorTimer);
+      this.paint();
+    };
+    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); move(e); });
+    canvas.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'mouse') move(e); });
+    const clear = () => {
+      clearTimeout(this.cursorTimer);
+      this.cursorTimer = setTimeout(() => { this.cursorSec = null; this.paint(); }, 2500);
+    };
+    canvas.addEventListener('pointerup', clear);
+    canvas.addEventListener('pointerleave', clear);
+  }
+}
