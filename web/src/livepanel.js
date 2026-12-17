@@ -5,7 +5,7 @@
 //   - batch summary card: the post-roast numbers, with curve-shape findings
 // Status findings always carry an icon and a word; color is never the only cue.
 
-import { fmtMmSs } from './chart.js';
+import { fmtMmSs, textWidth } from './chart.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -63,17 +63,21 @@ export function phaseBarModel(p) {
   const de = p.deSec != null ? Math.min(p.deSec, T) : null;
   const fc = p.fcSec != null ? Math.min(p.fcSec, T) : null;
   const pct = (a) => (100 * a) / T;
-  const segs = { dry: [0, ''], mai: [0, ''], dev: [0, ''], todo: [0, ''] };
-  if (de == null) segs.dry = [T, `乾燥 ${fmtMmSs(T)}`];
+  // Each segment carries its label from longest to shortest; the painter shows the
+  // longest one that fits the segment's width (a clipped label reads as a wrong number).
+  const segs = { dry: [0, []], mai: [0, []], dev: [0, []], todo: [0, []] };
+  const lab = (name, sec, p) => (p === null ? [`${name} ${fmtMmSs(sec)}`, fmtMmSs(sec)] : [`${name} ${fmtMmSs(sec)} · ${p}%`, `${name} ${p}%`, `${p}%`]);
+  if (de == null) segs.dry = [T, lab('乾燥', T, null)];
   else {
-    segs.dry = [de, `乾燥 ${fmtMmSs(de)} · ${Math.round(pct(de))}%`];
-    if (fc == null) segs.mai = [T - de, `梅納 ${fmtMmSs(T - de)}`];
+    segs.dry = [de, lab('乾燥', de, Math.round(pct(de)))];
+    if (fc == null) segs.mai = [T - de, lab('梅納', T - de, null)];
     else {
-      segs.mai = [fc - de, `梅納 ${fmtMmSs(fc - de)} · ${Math.round(pct(fc - de))}%`];
-      segs.dev = [T - fc, `發展 ${fmtMmSs(T - fc)} · ${pct(T - fc).toFixed(1)}%`];
+      segs.mai = [fc - de, lab('梅納', fc - de, Math.round(pct(fc - de)))];
+      segs.dev = [T - fc, lab('發展', T - fc, pct(T - fc).toFixed(1))];
     }
   }
   let eta = '';
+  let etaShort = '';
   let scale = T;
   let targetAt = null;
   if (fc != null && p.targetDtr > 0 && p.targetDtr < 60) {
@@ -84,11 +88,18 @@ export function phaseBarModel(p) {
       : left > 0
         ? `${p.targetDtr}% @ ${fmtMmSs(etaSec)} · 剩 ${fmtMmSs(left)}`
         : `已達 ${p.targetDtr}% · ${fmtMmSs(etaSec)}`;
+    etaShort = p.dropped ? '' : left > 0 ? `剩 ${fmtMmSs(left)}` : `已達 ${p.targetDtr}%`;
     scale = Math.max(T, etaSec);
     targetAt = etaSec;
-    if (etaSec > T) segs.todo = [etaSec - T, ''];
+    if (etaSec > T) segs.todo = [etaSec - T, []];
   }
-  return { segs, eta, scale, targetAt };
+  return { segs, eta, etaShort, scale, targetAt };
+}
+
+// Longest label that fits widthPx (12 px text, 6 px padding each side), or ''.
+export function fitLabel(variants, widthPx, size = 12) {
+  // +4 px slack: the width is an estimate, and a clipped label reads as a wrong number.
+  return variants.find((v) => textWidth(v, size) + 16 <= widthPx) || '';
 }
 
 // p: { totalSec, deSec, fcSec, targetDtr, dropped, tempC }
@@ -99,14 +110,21 @@ export function renderPhaseBar(el, p) {
   }
   el.classList.remove('hidden');
   setOnce(el, 'skeleton', `<div class="pb-row"><svg class="bean" viewBox="0 0 24 32" aria-hidden="true"><ellipse cx="12" cy="16" rx="10" ry="14"/><path d="M12 3 C7 11 17 21 12 29" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <div class="pb-track"><span class="pb-seg dry"><em></em></span><span class="pb-seg mai"><em></em></span><span class="pb-seg dev"><em></em></span><span class="pb-seg todo"></span><i class="pb-target"></i></div></div><div class="pb-eta"></div>`);
-  const { segs, eta, scale, targetAt } = phaseBarModel(p);
+    <div class="pb-track"><span class="pb-seg dry"><em></em></span><span class="pb-seg mai"><em></em></span><span class="pb-seg dev"><em></em></span><span class="pb-seg todo"></span><i class="pb-target"></i></div><span class="pb-eta-s"></span></div><div class="pb-eta"></div>`);
+  const { segs, eta, etaShort, scale, targetAt } = phaseBarModel(p);
+  const etaS = el.querySelector('.pb-eta-s');
+  if (etaS.textContent !== etaShort) etaS.textContent = etaShort;
+  // Width is read after the short ETA is set: in landscape it shares the row with the track.
+  // Segments are separated by 2 px gaps that the percentages do not include.
+  const shown = Object.values(segs).filter((x) => x[0] > 0).length;
+  const trackPx = el.querySelector('.pb-track').clientWidth - 2 * Math.max(0, shown - 1);
   for (const k of Object.keys(segs)) {
     const node = el.querySelector(`.pb-seg.${k}`);
     node.style.width = `${((100 * segs[k][0]) / scale).toFixed(2)}%`;
     node.style.display = segs[k][0] > 0 ? '' : 'none';
     const em = node.querySelector('em');
-    if (em && em.textContent !== segs[k][1]) em.textContent = segs[k][1];
+    const text = fitLabel(segs[k][1], (trackPx * segs[k][0]) / scale);
+    if (em && em.textContent !== text) em.textContent = text;
   }
   const tick = el.querySelector('.pb-target');
   tick.style.display = targetAt == null ? 'none' : '';
@@ -154,6 +172,15 @@ const tv = (o) => (o ? `${fmtMmSs(o.sec)}<small>${o.tempC != null ? ` ${o.tempC.
 const num = (v, unit = '', d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : `${v.toFixed(d)}${unit}`);
 
 // detectedNote: button vs detection offsets ("下豆 +2s"); ambient: outdoor reading or null.
+const kpi = (label, value) => `<div class="kpi"><span>${label}</span><b>${esc(value)}</b></div>`;
+
+// Phase split as one ribbon: the shape of the roast at a glance, numbers in the table below.
+function phaseRibbon(ph) {
+  const parts = [['dry', ph.drying], ['mai', ph.maillard], ['dev', ph.development]].filter(([, x]) => x && x.pct > 0);
+  if (!parts.length) return '';
+  return `<div class="ribbon" aria-hidden="true">${parts.map(([k, x]) => `<span class="pb-seg ${k}" style="width:${x.pct.toFixed(1)}%"><em>${x.pct >= 12 ? `${x.pct.toFixed(0)}%` : ''}</em></span>`).join('')}</div>`;
+}
+
 export function renderSummary(el, p, { title, refDelta = null, detectedNote = '', ambient = null } = {}) {
   if (!p) {
     el.classList.add('hidden');
@@ -166,9 +193,15 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
     : `<tr><th>${name}</th><td colspan="4">—</td></tr>`);
   el.innerHTML = `
     <div class="sum-head"><h3>${esc(title || '本鍋摘要')}</h3><button class="btn-sm sum-close" type="button">收合</button></div>
+    <div class="kpis">
+      ${kpi('總時間', p.totalSec != null ? fmtMmSs(p.totalSec) : '—')}
+      ${kpi('下豆', p.drop && p.drop.tempC !== null ? `${p.drop.tempC.toFixed(1)}°` : '—')}
+      ${kpi('發展比', p.dtrPct != null ? `${p.dtrPct.toFixed(1)}%` : '—')}
+      ${kpi('一爆', p.fc ? fmtMmSs(p.fc.sec) : '—')}
+    </div>
+    ${phaseRibbon(ph)}
     <ul class="flags">${shapeFindings(p)}</ul>
     <table class="kv">
-      ${row('總時間', p.totalSec != null ? fmtMmSs(p.totalSec) : '—')}
       ${row('入豆溫', num(p.charge.tempC, ' °C'))}
       ${row('回溫點', tv(p.tp))}
       ${row(p.dryEnd && p.dryEnd.source === 'marked' ? '轉黃' : '乾燥結束 150°', tv(p.dryEnd))}

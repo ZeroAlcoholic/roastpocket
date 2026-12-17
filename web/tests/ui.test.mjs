@@ -10,7 +10,7 @@ import { olsRorSeries } from '../src/ror.js';
 import { computeProfile } from '../src/profile.js';
 import { buildChartModel } from '../src/roastview.js';
 import { buildScene, sceneToSvg, textWidth } from '../src/chart.js';
-import { phaseBarModel, beanColor } from '../src/livepanel.js';
+import { phaseBarModel, beanColor, fitLabel } from '../src/livepanel.js';
 import { EventDetector } from '../src/detect.js';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,6 +83,28 @@ test('chart: knob lane labels never overlap time labels, each other or the canva
   assert.ok(a.panels.ror.top + a.panels.ror.h > b.panels.ror.top + b.panels.ror.h, 'lane must only take space when knobs are recorded');
 });
 
+test('chart: a knob setting made before the window shows at the left edge; none when nothing was set before', () => {
+  const sc = scenarioMatrix().find((x) => x.totalSec === 600 && x.style === 'classic');
+  const { truth } = simulateRoast(sc);
+  const c = truth.chargeSec * 1000;
+  const pre = [{ tMs: c - 200000, kind: 'heat', value: 80 }, { tMs: c - 100000, kind: 'heat', value: 85 }, { tMs: c - 150000, kind: 'air', value: 40 }];
+  const scene = buildScene(modelAt(sc, 300, { knobs: pre }), { w: 360, h: 230, fontPx: 11 });
+  const kn = boxes(scene, 'knob').map((b) => b.t);
+  assert.deepEqual(kn.sort(), ['火85', '風40'], 'the latest setting of each knob, not an older one');
+  const inWin = [{ tMs: c + 60000, kind: 'heat', value: 70 }];
+  const kn2 = boxes(buildScene(modelAt(sc, 300, { knobs: inWin }), { w: 360, h: 230, fontPx: 11 }), 'knob').map((b) => b.t);
+  assert.deepEqual(kn2, ['火70'], 'no carry-in label without an earlier setting');
+  // A change just inside the window's left edge must show, not the carried-in old value.
+  const idle = (offSec) => {
+    const m = modelAt(sc, 300, { knobs: [] });
+    const x0Ms = m.originMs + m.startSec * 1000;
+    m.knobs = [{ tMs: x0Ms - 60000, kind: 'heat', value: 50 }, { tMs: x0Ms + offSec * 1000, kind: 'heat', value: 90 }];
+    return boxes(buildScene(m, { w: 360, h: 230, fontPx: 11 }), 'knob').map((b) => b.t);
+  };
+  for (const off of [0, 1, 3, 8]) assert.deepEqual(idle(off), ['火90'], `change ${off} s inside the window`);
+  assert.deepEqual(idle(120), ['火50', '火90'], 'room for both: the carried-in value and the change');
+});
+
 test('chart: phase labels never sit on the BT curve or an event dot', () => {
   for (const sc of scenarioMatrix().filter((x) => x.seed % 3 === 0)) {
     for (const cut of [150, 300, sc.totalSec - 5]) {
@@ -146,6 +168,19 @@ test('phase bar model: three segments after first crack, DTR target tick and ETA
   assert.equal(before.segs.dry[0], 200);
 });
 
+test('phase bar labels: the longest variant that fits, never a clipped one; short ETA for the one-row layout', () => {
+  const m = phaseBarModel({ totalSec: 520, deSec: 260, fcSec: 480, targetDtr: 20 });
+  assert.deepEqual(m.segs.dev[1], ['發展 0:40 · 7.7%', '發展 7.7%', '7.7%']);
+  assert.equal(fitLabel(m.segs.dev[1], 400), '發展 0:40 · 7.7%');
+  assert.equal(fitLabel(m.segs.dev[1], 80), '發展 7.7%');
+  assert.equal(fitLabel(m.segs.dev[1], 48), '7.7%');
+  assert.equal(fitLabel(m.segs.dev[1], 20), '', 'no room: no label (the chart and summary carry it)');
+  assert.equal(m.etaShort, '剩 1:20');
+  assert.equal(phaseBarModel({ totalSec: 640, deSec: 260, fcSec: 480, targetDtr: 20 }).etaShort, '已達 20%');
+  assert.equal(phaseBarModel({ totalSec: 640, deSec: 260, fcSec: 480, targetDtr: 20, dropped: true }).etaShort, '');
+  assert.equal(phaseBarModel({ totalSec: 200, deSec: null, fcSec: null, targetDtr: 20 }).etaShort, '');
+});
+
 test('bean glyph color darkens monotonically with temperature', () => {
   const lum = (c) => c.match(/\d+/g).map(Number).reduce((a, v) => a + v, 0);
   let prev = Infinity;
@@ -174,4 +209,23 @@ test('offline shell: every module reachable from app.js is in the service-worker
   for (const rel of seen) assert.ok(listed.has(rel), `${rel} missing from sw.js ASSETS`);
   const onDisk = readdirSync(path.join(WEB, 'src')).filter((f) => f.endsWith('.js')).map((f) => `src/${f}`);
   for (const rel of listed) assert.ok(onDisk.includes(rel), `sw.js lists ${rel}, which does not exist`);
+});
+
+test('summary card: headline figures first; a drop with no reading shows a dash instead of failing', async () => {
+  const { renderSummary } = await import('../src/livepanel.js');
+  const { simulateRoast } = await import('../src/simulate.js');
+  const { computeProfile } = await import('../src/profile.js');
+  const fakeEl = () => ({ innerHTML: '', classList: { add() {}, remove() {} }, querySelector: () => ({}) });
+  const { samples, truth } = simulateRoast({ seed: 5 });
+  const ev = { chargeMs: truth.chargeSec * 1000, crackMs: truth.fcSec * 1000, dropMs: truth.dropSec * 1000 };
+  const p = computeProfile(samples, ev);
+  const el = fakeEl();
+  renderSummary(el, p, { title: 't' });
+  const kpis = el.innerHTML.slice(el.innerHTML.indexOf('class="kpis"'), el.innerHTML.indexOf('class="flags"'));
+  assert.ok(kpis.includes(`${p.dtrPct.toFixed(1)}%`) && kpis.includes(`${p.drop.tempC.toFixed(1)}°`), 'DTR and drop temperature lead the card');
+  assert.ok(el.innerHTML.indexOf('class="kpis"') < el.innerHTML.indexOf('class="flags"'));
+  const gap = samples.map((s) => (Math.abs(s.tMs - ev.dropMs) <= 3000 ? { ...s, status: 'timeout', tempC: null } : s));
+  const el2 = fakeEl();
+  assert.doesNotThrow(() => renderSummary(el2, computeProfile(gap, ev), { title: 't' }));
+  assert.match(el2.innerHTML, /<span>下豆<\/span><b>—<\/b>/);
 });

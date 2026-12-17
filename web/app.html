@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#07120e">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="referrer" content="no-referrer">
   <title>EL600 烘焙紀錄終端</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
@@ -21,33 +23,32 @@
         <button id="btnConnect" class="btn-sm primary" type="button">連 EL600</button>
       </div>
       <div class="top-right">
-        <span id="savedText" class="meta">未開場</span>
+        <span id="savedText" class="meta save" data-level="idle"></span>
         <span id="batText" class="meta">--%</span>
         <button id="btnSettings" class="btn-sm" type="button">設定<span id="outboxBadge" class="badge hidden">0</span></button>
       </div>
     </header>
 
     <div id="simBanner" class="banner warn hidden">演練（非實機數據）</div>
-    <div id="alertBanner" class="banner err hidden"></div>
 
     <main class="stage">
       <section class="hero">
         <div class="bt-wrap">
-          <div class="bt-label" id="btLabel"><i class="sw bt"></i>機器溫度 BT</div>
+          <div class="bt-label" id="btLabel"><i class="sw bt"></i>豆溫</div>
           <div class="bt-val" id="btVal">---.-<span class="unit">°C</span></div>
-          <div class="bt-sub" id="btSub">尚未收到有效讀值</div>
+          <div class="bt-sub" id="btSub">等待讀值</div>
         </div>
         <div class="metrics">
           <div class="metric">
-            <span class="m-label" id="timerLabel">場次時間</span>
+            <span class="m-label" id="timerLabel">時間</span>
             <span class="m-val mono" id="timerVal">00:00</span>
           </div>
           <div class="metric">
-            <span class="m-label"><i class="sw ror"></i>升溫率 °C/分</span>
+            <span class="m-label"><i class="sw ror"></i>升溫率</span>
             <span class="m-val mono" id="rorVal">--.-</span>
           </div>
         </div>
-        <div class="coach" id="coachBar">連 EL600 或開始場次</div>
+        <div class="coach" id="coachBar">連 EL600 後開場</div>
       </section>
 
       <div id="suggestBar" class="suggest hidden" role="alert"></div>
@@ -55,6 +56,7 @@
       <ol id="flowSteps" class="flow" aria-label="烘焙流程"></ol>
 
       <section class="chart-box">
+        <div id="alertBanner" class="banner err hidden" role="alert"></div>
         <canvas id="curveCanvas" aria-label="豆溫與升溫率曲線（按住可查看數值）"></canvas>
         <span id="headPulse" class="head-pulse hidden" aria-hidden="true"></span>
       </section>
@@ -72,7 +74,7 @@
       <section id="knobBar" class="knob-bar" aria-label="火力與風門（機械旋鈕，手動記錄）"></section>
 
       <section id="startBar" class="start-bar">
-        <button id="btnStartSession" class="act-btn teal full" type="button">開始新場次（1 Hz 採集）</button>
+        <button id="btnStartSession" class="act-btn teal full" type="button">開場</button>
       </section>
 
       <section id="controls" class="controls hidden">

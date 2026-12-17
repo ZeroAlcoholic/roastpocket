@@ -9,10 +9,11 @@
 
 1. **部署 Google Drive 專屬入口（5 分鐘，一次完成）**：
    照 **[apps-script/DEPLOY.md](apps-script/DEPLOY.md)** 把 [apps-script/Code.gs](apps-script/Code.gs) 貼上你的 Google Apps Script，設定 `SECRET`、`FOLDER_ID`、`SHEET_ID` 並發布為 Web App。
-2. **手機開網頁**：Xperia X 的 Chrome 開 **https://zeroalcoholic.github.io/roastpocket/**，選「加到主畫面」。
-   - `main` 分支的 `web/` 一更新，GitHub Actions 先跑全部測試，通過才自動部署（`.github/workflows/pages.yml`）。
+2. **手機開網頁**：Xperia X 的 Chrome 開 `https://zeroalcoholic.github.io/roastpocket/<PAGE_SLUG>/app.html`，選「加到主畫面」。
+   - `PAGE_SLUG` 是 repo 的 Actions secret，不寫在 repo 裡。整個網頁放在這個資料夾內，根目錄與其他路徑都是 404，不知道網址的人不會連上。
+   - `main` 分支的 `web/` 一更新，GitHub Actions 先跑全部測試，通過才用 `tools/pages/build.mjs` 建站並部署（`.github/workflows/pages.yml`）。每次部署換新的離線快取，手機下次開啟就是新版。
    - 開過一次後可離線冷啟。
-   - 開發時可在電腦跑 `python -B web/dev_server.py 8600`，開 `http://127.0.0.1:8600/`，用設定內的「模擬訊號演練」測試。
+   - 開發時可在電腦跑 `python -B web/dev_server.py 8600`，開 `http://127.0.0.1:8600/app.html`，用設定內的「模擬訊號演練」測試。
 3. **一鍵驗證 Google Drive 連動與上機**：
    點網頁右上角 **「設定」** → 貼上 Apps Script 網址與 `SECRET` → 按 **「測試 Drive 連線與寫入」** 看到綠燈 **PASS**，即可接上 EL600 實測與烘豆。
 
@@ -27,7 +28,7 @@ D:\Develop\coffee\
 ├── EL600-Archive.cmd                      # Windows 離線歸檔工具入口
 │
 ├── web/                                   # ★ 第一階段：機旁採集 PWA（純 ES2020，相容 Chrome 101，零外部依賴）
-│   ├── index.html                         #   單頁極簡機旁介面（首屏大字溫度/OLS RoR/發展比 + 設定與 Drive 自檢）
+│   ├── app.html                           #   單頁極簡機旁介面（首屏大字溫度/OLS RoR/發展比 + 設定與 Drive 自檢）
 │   ├── styles.css / sw.js / manifest.webmanifest
 │   ├── dev_server.py                      #   零依賴本機／區網測試伺服器
 │   ├── src/                               #   modbus, ch340, usb, roast, alog, storage, sync, app

@@ -1,7 +1,8 @@
-const CACHE_NAME = 'el600-pwa-v4';
+// The deploy build replaces 'dev' with the commit id, so every deploy gets a new cache and
+// an installed phone picks up the new version on its next launch.
+const CACHE_NAME = 'el600-pwa-dev';
 const ASSETS = [
-  './',
-  './index.html',
+  './app.html',
   './styles.css',
   './manifest.webmanifest',
   './src/app.js',
@@ -22,12 +23,15 @@ const ASSETS = [
   './src/knobs.js',
   './src/plant.js',
   './src/plausibility.js',
-  './src/weather.js'
+  './src/weather.js',
+  './src/hud.js'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    // 'reload' skips the browser's HTTP cache: Pages lets files be cached for 10 minutes, and a
+    // new cache filled from it could hold the previous deploy's files.
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 
@@ -39,21 +43,27 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Deployed build: cache first (fast, offline-safe start; a new deploy brings a new cache).
+// Dev build ('-dev'): network first, so an edited file is never hidden by an old copy;
+// the cache still answers when the dev server is unreachable.
+const DEV = CACHE_NAME.endsWith('-dev');
+
+function fetchAndStore(req) {
+  return fetch(req).then((res) => {
+    if (res && res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+    }
+    return res;
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      });
-    })
-  );
+  event.respondWith(DEV
+    ? fetchAndStore(req).catch(() => caches.match(req).then((hit) => hit || Response.error()))
+    : caches.match(req).then((hit) => hit || fetchAndStore(req)));
 });

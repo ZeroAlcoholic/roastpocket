@@ -18,6 +18,7 @@ export const KNOBS = Object.freeze({
 });
 
 const KNOB_SETTLE_MS = 600;
+export const PICKER_IDLE_MS = 5000;
 
 const isKnobEvent = (ev) => isKnobType(ev.event) && Number.isFinite(Number(ev.value));
 
@@ -57,6 +58,7 @@ export class KnobBar {
     this.pending = {}; // kind -> { value, pressMono, timer }
     this.enabled = false;
     this.open = null;
+    this.idleTimer = null;
     el.innerHTML = Object.entries(KNOBS).map(([kind, k]) => `
       <div class="knob" data-kind="${kind}">
         <span class="k-lbl" title="${k.label}">${k.short}</span>
@@ -75,10 +77,29 @@ export class KnobBar {
           const v = stepKnob(kind, this.shown(kind), Number(b.dataset.d));
           if (v === null) this.openPicker(kind);
           else this.stage(kind, v);
+          // −/＋ next to an open picker is still using it.
+          if (this.open) this.armIdle();
         };
       });
       box.querySelector('.k-val').onclick = () => (this.open === kind ? this.closePicker() : this.openPicker(kind));
     });
+    // The picker covers the live numbers, so it never stays up by itself: a tap anywhere
+    // outside the knob bar closes it (capture phase: that tap still reaches its button),
+    // and so does a pause. A touch inside the picker restarts the pause.
+    const doc = el.ownerDocument;
+    if (doc) {
+      doc.addEventListener('pointerdown', (e) => { if (this.open && !this.el.contains(e.target)) this.closePicker(); }, true);
+    }
+    this.pick.addEventListener('pointerdown', () => this.armIdle());
+  }
+
+  armIdle() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      // A slider still held is not idle.
+      if (Object.values(this.pending).some((p) => p.timer === null)) this.armIdle();
+      else this.closePicker();
+    }, PICKER_IDLE_MS);
   }
 
   shown(kind) {
@@ -106,11 +127,15 @@ export class KnobBar {
       };
     });
     this.pick.querySelector('.kp-x').onclick = () => this.closePicker();
+    this.armIdle();
   }
 
+  // A value shown by a held slider is settled, never dropped, when the picker goes away.
   closePicker() {
+    clearTimeout(this.idleTimer);
     this.open = null;
     this.pick.classList.add('hidden');
+    for (const [kind, p] of Object.entries(this.pending)) if (p.timer === null) this.stage(kind, p.value);
   }
 
   // Undo while a knob change is still grouping: drop it (it was never recorded).

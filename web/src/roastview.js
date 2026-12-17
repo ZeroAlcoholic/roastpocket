@@ -108,7 +108,8 @@ export function buildChartModel(o) {
     phases,
     targets,
     projection,
-    knobs: o.knobs ? o.knobs.filter((k) => inWin(k.tMs)) : null,
+    // Changes before the window stay in: the chart shows the setting still in effect.
+    knobs: o.knobs ? o.knobs.filter((k) => k.tMs <= toMs) : null,
     cursorSec: o.cursorSec ?? null
   };
 }

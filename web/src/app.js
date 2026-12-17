@@ -21,6 +21,7 @@ import { AmbientCache, loadLocation, saveLocation, parseLocation, formatAmbient 
 import { KnobBar, currentKnobs } from './knobs.js';
 import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES } from './plant.js';
 import { LocalStore } from './storage.js';
+import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
 import {
   loadSyncConfig,
   saveSyncConfig,
@@ -54,13 +55,6 @@ let knobBar = null;
 const guard = new PlausibilityGuard();
 const ambient = new AmbientCache();
 let frozenShown = false;
-
-function fmtClock(sec) {
-  const s = Math.max(0, Math.floor(sec));
-  const mm = String(Math.floor(s / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
-}
 
 function vibrate(pattern) {
   if (navigator.vibrate) {
@@ -584,26 +578,22 @@ function paintUi() {
   updateUsbPill();
   const bat = readBattery();
   $('batText').textContent = bat.pct !== null ? `${bat.pct}%${bat.powered ? '⚡' : ''}` : '--%';
-  $('savedText').textContent = session ? (savedSlot >= 0 ? `已存 ${savedSlot + 1}s` : '寫入中') : '未開場';
+  const save = saveState({ active: !!session, savedSlot, nextSlot });
+  $('savedText').textContent = save.text;
+  $('savedText').dataset.level = save.level;
 
   const latest = samples.length ? samples[samples.length - 1] : null;
+  const latestOk = !!(latest && latest.status === 'ok');
   const btEl = $('btVal');
-  const subEl = $('btSub');
-  if (latest && latest.status === 'ok') {
-    btEl.innerHTML = `${latest.tempC.toFixed(1)}<span class="unit">°C</span>`;
-    btEl.classList.remove('stale');
-    const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
-    subEl.textContent = [latest.rttMs !== null ? `${latest.rttMs} ms` : '即時', amb ? `室外 ${formatAmbient(amb)}` : ''].filter(Boolean).join(' · ');
-  } else {
-    btEl.innerHTML = `---.-<span class="unit">°C</span>`;
-    btEl.classList.add('stale');
-    if (lastOkSample && session) {
-      const ago = Math.max(1, Math.round((performance.now() - session.originMono - lastOkSample.tMs) / 1000));
-      subEl.textContent = `缺測 ${ago} 秒（上次 ${lastOkSample.tempC.toFixed(1)}°）`;
-    } else {
-      subEl.textContent = '等待讀值';
-    }
-  }
+  btEl.innerHTML = `${latestOk ? latest.tempC.toFixed(1) : '---.-'}<span class="unit">°C</span>`;
+  btEl.classList.toggle('stale', !latestOk);
+  const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
+  $('btSub').textContent = heroSubline({
+    latestOk,
+    lastOk: lastOkSample && session ? { tSec: lastOkSample.tMs / 1000, tempC: lastOkSample.tempC } : null,
+    nowSec: session ? (performance.now() - session.originMono) / 1000 : 0,
+    ambientText: amb ? formatAmbient(amb) : ''
+  });
 
   // RoR is hidden while cold beans quench the probe (charge pending, or < TP + 30 s):
   // a reading like -70 °C/min there is the probe, not the beans.
@@ -612,43 +602,22 @@ function paintUi() {
   const latestMs = latest ? latest.tMs : 0;
   const quenched = (assist.pending && assist.pending.type === 'charge') ||
     (roast.live && roast.chargeMs !== null && (!tpNow || latestMs < tpNow.tMs + 30000));
-  $('rorVal').textContent = (latest && latest.status === 'ok' && ror !== null && !quenched) ? ror.toFixed(1) : '--.-';
+  $('rorVal').textContent = (latestOk && ror !== null && !quenched) ? ror.toFixed(1) : '--.-';
 
   const nowRelMs = session ? Math.max(0, performance.now() - session.originMono) : 0;
-  if (session && roast.live && roast.chargeMs !== null) {
-    $('timerLabel').textContent = `第 ${roast.batch} 鍋時間`;
-    $('timerVal').textContent = fmtClock((nowRelMs - roast.chargeMs) / 1000);
-  } else if (session) {
-    $('timerLabel').textContent = roast.batch > 0 ? '鍋間經過' : '場次時間';
-    const refMs = roast.lastDropMs !== null ? roast.lastDropMs : 0;
-    $('timerVal').textContent = fmtClock((nowRelMs - refMs) / 1000);
-  } else {
-    $('timerLabel').textContent = '場次時間';
-    $('timerVal').textContent = '00:00';
-  }
+  const timer = timerState({ active: !!session, live: roast.live, batch: roast.batch, nowMs: nowRelMs, chargeMs: roast.chargeMs, lastDropMs: roast.lastDropMs });
+  $('timerLabel').textContent = timer.label;
+  $('timerVal').textContent = timer.value;
 
-  // Coaching line: Turning Point / Development Time & DTR ETA / Between-batch timer
-  const coach = $('coachBar');
-  if (!session) {
-    coach.textContent = '連 EL600 或開始場次';
-  } else if (roast.live) {
-    const dev = computeDevelopment(roast.chargeMs, roast.crackMs, nowRelMs);
-    if (dev) {
-      coach.textContent = `發展 ${fmtClock(dev.devSec)}｜發展比 ${dev.dtrPct.toFixed(1)}%（18%→${fmtClock(dev.eta18Sec)} · 20%→${fmtClock(dev.eta20Sec)}）`;
-    } else {
-      const tp = assist.detector.tp && assist.detector.tp.tMs > roast.chargeMs ? assist.detector.tp : null;
-      if (tp) {
-        coach.textContent = `回溫點 ${tp.tempC.toFixed(1)} °C @ ${fmtClock((tp.tMs - roast.chargeMs) / 1000)}${roast.yellowMs ? ' · 已轉黃' : ''}`;
-      } else {
-        coach.textContent = `第 ${roast.batch} 鍋 · 等回溫點`;
-      }
-    }
-  } else if (roast.lastDropMs !== null) {
-    const gap = Math.round((nowRelMs - roast.lastDropMs) / 1000);
-    coach.textContent = `第 ${roast.batch} 鍋完成 · 下豆後 ${fmtClock(gap)}`;
-  } else {
-    coach.textContent = '預熱中';
-  }
+  $('coachBar').textContent = coachText({
+    active: !!session,
+    live: roast.live,
+    batch: roast.batch,
+    dev: roast.live ? computeDevelopment(roast.chargeMs, roast.crackMs, nowRelMs) : null,
+    tp: tpNow,
+    chargeMs: roast.chargeMs,
+    yellowMs: roast.yellowMs
+  });
 
   // Button states
   const active = !!session;
@@ -941,7 +910,7 @@ async function boot() {
       savedSlot = nextSlot - 1;
       $('startBar').classList.add('hidden');
       $('controls').classList.remove('hidden');
-      setStatus(`已接續場次（${prevSamples.length} 秒）`);
+      setStatus(`已接續場次 · ${fmtClock(prevSamples.length)}`);
       scheduleNextTick();
     }
   }

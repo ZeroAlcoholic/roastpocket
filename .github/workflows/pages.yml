@@ -3,7 +3,7 @@ name: Deploy web app to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/pages.yml']
+    paths: ['web/**', 'tools/pages/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -27,14 +27,15 @@ jobs:
         with:
           node-version: 22
       # A failing test stops the deploy: the phone never receives a broken build.
-      - run: node --test web/tests/*.test.mjs
-      # Publish only what the browser loads; tests and the dev server stay out.
-      - run: |
-          mkdir -p _site
-          cp -r web/index.html web/styles.css web/manifest.webmanifest web/sw.js web/src _site/
+      - run: mkdir -p .tmp && node --test web/tests/*.test.mjs tools/pages/build.test.mjs
+      # The app goes into a folder named by the PAGE_SLUG secret; the build fails without it.
+      - run: node tools/pages/build.mjs _site "$PAGE_SLUG" "$GITHUB_SHA"
+        env:
+          PAGE_SLUG: ${{ secrets.PAGE_SLUG }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+          retention-days: 1
       - id: deploy
         uses: actions/deploy-pages@v4

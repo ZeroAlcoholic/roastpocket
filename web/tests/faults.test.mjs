@@ -320,3 +320,20 @@ test('flushed knob change and the mark that triggered it are both recorded', asy
   assert.ok(r2.record('crack', { pressMs: 60000.6, confirmMs: 60000.6, utcMs: 0 }), 'crack at the same instant as the flushed knob change');
   assert.ok(!r2.record('yellow', { pressMs: 59000.2, confirmMs: 59999.4, utcMs: 0 }), 'a mark truly earlier than the last one is still refused');
 });
+
+test('knob bar: closing the picker settles a value a held slider was showing; a closed picker with nothing held records nothing', async () => {
+  const { KnobBar } = await import('../src/knobs.js');
+  const sets = [];
+  const bar = Object.create(KnobBar.prototype);
+  const pick = { classList: { add() {} } };
+  Object.assign(bar, { onSet: (k, v) => sets.push(`${k}${v}`), now: () => 0, cur: { heat: 80, air: 40 }, pending: {}, pick, open: 'air', render() {}, onPending() {} });
+  bar.closePicker();
+  await new Promise((r) => setTimeout(r, 700));
+  assert.deepEqual(sets, [], 'nothing held: closing records nothing');
+  bar.open = 'air';
+  bar.stage('air', 60, null);
+  bar.closePicker();
+  assert.equal(bar.open, null);
+  await new Promise((r) => setTimeout(r, 700));
+  assert.deepEqual(sets, ['air60'], 'held value is recorded once the picker closes');
+});

@@ -33,6 +33,6 @@ if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8600
     ip = lan_ip()
     print(f'EL600 Web PWA server running:')
-    print(f'  PC   : http://127.0.0.1:{port}/')
-    print(f'  Phone: http://{ip}:{port}/')
+    print(f'  PC   : http://127.0.0.1:{port}/app.html')
+    print(f'  Phone: http://{ip}:{port}/app.html')
     ThreadingHTTPServer(('0.0.0.0', port), Handler).serve_forever()

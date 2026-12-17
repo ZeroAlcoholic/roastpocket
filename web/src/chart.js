@@ -223,7 +223,26 @@ export function buildScene(model, size) {
     const rows = { heat: [], air: [] };
     const rowY2 = { heat: laneTop + fs * 0.95, air: laneTop + fs * 2.05 };
     const size = fs * 0.82;
-    for (const k of [...S.knobs].sort((a, b) => a.tMs - b.tMs)) {
+    const sorted = [...S.knobs].sort((a, b) => a.tMs - b.tMs);
+    // A setting made before the window (e.g. during preheat) is still in effect: show it
+    // at the left edge, without a tick, so the lane never reads as "no setting".
+    for (const kind of ['heat', 'air']) {
+      const carry = sorted.filter((k) => k.kind === kind && sec(k.tMs) < x0).pop();
+      if (!carry) continue;
+      const text = `${kind === 'heat' ? '火' : '風'}${carry.value}`;
+      const right = pad.l + textWidth(text, size);
+      // The first change inside the window wins the left edge: a carried-in value that would
+      // crowd it out would show a setting that no longer holds.
+      const first = sorted.find((k) => k.kind === kind && sec(k.tMs) >= x0 && sec(k.tMs) <= x1);
+      if (first) {
+        const ft = `${kind === 'heat' ? '火' : '風'}${first.value}`;
+        const fx = Math.max(pad.l, Math.min(W - pad.r - textWidth(ft, size), xOf(sec(first.tMs)) - textWidth(ft, size) / 2));
+        if (fx < right + 3) continue;
+      }
+      rows[kind].push(right);
+      items.push({ kind: 'text', layer: 6, role: 'knob', x: pad.l, y: rowY2[kind], text, size, color: kind === 'heat' ? THEME.text : THEME.textMute, align: 'left' });
+    }
+    for (const k of sorted) {
       const s2 = sec(k.tMs);
       if (s2 < x0 || s2 > x1) continue;
       const x = xOf(s2);
