@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A coffee bean whose crease is a roast curve: charge, dip to the turning point, a fast
+       rise that flattens toward first crack (gold dot). All art stays inside the central
+       circle of radius 205, so the same file is also the maskable icon. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#173a2b"/>
+      <stop offset="1" stop-color="#08140f"/>
+    </linearGradient>
+    <radialGradient id="bean" cx="0.36" cy="0.28" r="0.9">
+      <stop offset="0" stop-color="#d39a58"/>
+      <stop offset="0.5" stop-color="#94592c"/>
+      <stop offset="1" stop-color="#4b2915"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <ellipse cx="256" cy="262" rx="150" ry="190" transform="rotate(-24 256 262)" fill="url(#bean)"/>
+  <path d="M152 196 C168 276 186 318 214 318 C246 318 262 248 304 222 C328 207 348 200 370 197"
+        fill="none" stroke="#1d0f06" stroke-opacity="0.6" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M152 196 C168 276 186 318 214 318 C246 318 262 248 304 222 C328 207 348 200 370 197"
+        fill="none" stroke="#6cb8ff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="370" cy="197" r="26" fill="#ffcf7a" stroke="#1d0f06" stroke-width="8"/>
+</svg>
