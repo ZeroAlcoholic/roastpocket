@@ -75,3 +75,9 @@ python -B android/tests/test_ledger.py
 python -B tools/archive/test_archive.py
 python -B -m unittest tools.gateway.test_gateway
 ```
+
+## 授權狀態（自用）
+- 本 repo 為私人、僅自用，不對外散布。
+- `web/src/detect.js` 的 `checkTop`、`btBreak` 與 `ARTISAN_BTBREAK` 移植自 Artisan（GPL-3.0）。
+- `data/` 內含 WCH CH341 驅動程式檔案（廠商版權）。
+- 若改為公開或架成他人可用的網址：先加 GPL-3.0 `LICENSE` 檔，並移除 `data/` 內的驅動程式檔案。
