@@ -22,6 +22,7 @@ import { KnobBar, currentKnobs } from './knobs.js';
 import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES } from './plant.js';
 import { LocalStore } from './storage.js';
 import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
+import { parseSetup, encodeSetup, validateConfig, makeSecret } from './setup.js';
 import {
   loadSyncConfig,
   saveSyncConfig,
@@ -724,13 +725,48 @@ function openDrawer() {
 function closeDrawer() {
   $('drawerBackdrop').classList.add('hidden');
   $('drawer').classList.add('hidden');
+  // The setup QR carries the key: it never stays on screen after the drawer closes.
+  $('setupQr').classList.add('hidden');
+  $('setupQr').innerHTML = '';
+}
+
+// A scanned or opened setup: store it, show it, and prove it works right away.
+function applySetup(cfg) {
+  saveSyncConfig(cfg.url, cfg.secret);
+  openDrawer();
+  $('driveDiag').textContent = '已匯入設定，測試中…';
+  $('btnTestDrive').click();
+}
+
+// '#setup=…' in the address (the QR opened by the phone's camera). The key is read and
+// removed from the address at once, before anything that could fail; applying it waits
+// until the drawer handlers exist. Returns { cfg } or { error } or null.
+function takeSetupFromAddress() {
+  if (!location.hash.includes('setup=')) return null;
+  const hash = location.hash;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    return { cfg: parseSetup(hash) };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+function applyTakenSetup(taken) {
+  if (!taken) return;
+  if (taken.cfg) applySetup(taken.cfg);
+  else setAlert(`設定連結無效：${taken.error}`);
 }
 
 // --- Bootstrapping ---
 
 async function boot() {
+  const takenSetup = takeSetupFromAddress();
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // The page names its own service worker: the deploy build gives it a private file name.
+    const sw = document.querySelector('meta[name="sw"]');
+    if (sw) navigator.serviceWorker.register(sw.content).catch((err) => setStatus(`離線快取未啟用：${err.message}`));
+    else setStatus('離線快取未啟用：頁面缺少 sw 設定');
   }
   if (navigator.getBattery) {
     try { batteryObj = await navigator.getBattery(); } catch (_e) {}
@@ -824,9 +860,55 @@ async function boot() {
   $('btnCloseDrawer').onclick = closeDrawer;
   $('drawerBackdrop').onclick = closeDrawer;
 
+  $('btnGenSecret').onclick = () => {
+    // Saved at once: the owner leaves for Apps Script to paste it, and a reload or a closed
+    // drawer would otherwise refill the field with the old key.
+    const key = makeSecret();
+    $('cfgSecret').type = 'text';
+    $('cfgSecret').value = key;
+    saveSyncConfig($('cfgUrl').value, key);
+    $('driveDiag').textContent = '已產生並儲存：貼到 Apps Script 的 SECRET';
+  };
+
+  $('btnShowQr').onclick = async () => {
+    const box = $('setupQr');
+    if (!box.classList.contains('hidden')) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+    try {
+      const cfg = validateConfig({ url: $('cfgUrl').value, secret: $('cfgSecret').value });
+      saveSyncConfig(cfg.url, cfg.secret);
+      const { setupQrSvg } = await import('./pairing.js');
+      box.innerHTML = setupQrSvg(encodeSetup(location.href, cfg));
+      box.classList.remove('hidden');
+      $('driveDiag').textContent = '手機：設定 → 掃描設定 QR';
+    } catch (err) {
+      $('driveDiag').textContent = `❌ ${err.message}`;
+    }
+  };
+
+  // One scan at a time: a second tap while the camera permission prompt is up would open a
+  // second camera that 取消 cannot reach.
+  let scanning = false;
+  $('btnScanSetup').onclick = async () => {
+    if (scanning) return;
+    scanning = true;
+    try {
+      const { scannerSupported, scanSetupQr } = await import('./pairing.js');
+      if (!scannerSupported()) {
+        $('driveDiag').textContent = '這台裝置不能掃描：用手機相機開 QR，或手動貼上';
+        return;
+      }
+      const cfg = await scanSetupQr($('scanBox'), { onCancelBind: (cancel) => { $('btnScanCancel').onclick = cancel; } });
+      if (cfg) applySetup(cfg);
+    } catch (err) {
+      $('driveDiag').textContent = `❌ 掃描失敗：${err.message}`;
+    } finally {
+      scanning = false;
+    }
+  };
+
   $('btnSaveCfg').onclick = () => {
     saveSyncConfig($('cfgUrl').value, $('cfgSecret').value);
-    $('driveDiag').textContent = '已儲存至本機瀏覽器。請按「測試 Drive 連線與寫入」驗證。';
+    $('driveDiag').textContent = '已儲存。按「測試連線與寫入」驗證。';
   };
 
   $('btnTestDrive').onclick = async () => {
@@ -916,6 +998,10 @@ async function boot() {
   }
 
   await renderOutbox();
+  // After the drawer handlers exist: an imported setup runs the connection test at once.
+  applyTakenSetup(takenSetup);
+  // Opening the link while the app is already open changes only the '#' part: no reload.
+  window.addEventListener('hashchange', () => applyTakenSetup(takeSetupFromAddress()));
   await refreshCatalogSilent();
   paintUi();
   drawCurve();

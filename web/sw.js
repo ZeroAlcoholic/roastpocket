@@ -24,7 +24,10 @@ const ASSETS = [
   './src/plant.js',
   './src/plausibility.js',
   './src/weather.js',
-  './src/hud.js'
+  './src/hud.js',
+  './src/setup.js',
+  './src/pairing.js',
+  './vendor/qrcode.mjs'
 ];
 
 self.addEventListener('install', (event) => {

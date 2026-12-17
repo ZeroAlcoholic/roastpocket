@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#07120e">
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="referrer" content="no-referrer">
+  <meta name="sw" content="sw.js">
   <title>EL600 烘焙紀錄終端</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
@@ -92,6 +93,12 @@
     </main>
   </div>
 
+  <div id="scanBox" class="scan hidden" role="dialog" aria-label="掃描設定 QR">
+    <video playsinline muted></video>
+    <p>對準電腦畫面上的 QR</p>
+    <button id="btnScanCancel" class="btn-sm" type="button">取消</button>
+  </div>
+
   <div id="drawerBackdrop" class="backdrop hidden"></div>
   <aside id="drawer" class="drawer hidden" aria-label="設定與同步">
     <div class="drawer-head">
@@ -100,21 +107,29 @@
     </div>
 
     <div class="card">
-      <h3>1. Google Apps Script 連動設定</h3>
+      <h3>1. Google 連動</h3>
+      <div class="row-btns">
+        <button id="btnScanSetup" class="btn-sm primary" type="button">掃描設定 QR</button>
+      </div>
       <label class="field">
-        <span>Web App 網址（/exec）</span>
+        <span>Apps Script 網址（/exec）</span>
         <input id="cfgUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
       </label>
       <label class="field">
-        <span>專屬金鑰（SECRET）</span>
-        <input id="cfgSecret" type="password" placeholder="貼上於 Apps Script 設定的金鑰" autocomplete="off">
+        <span>金鑰（SECRET）</span>
+        <span class="field-row">
+          <input id="cfgSecret" type="password" placeholder="貼上或按「產生」" autocomplete="off">
+          <button id="btnGenSecret" class="btn-sm" type="button">產生</button>
+        </span>
       </label>
       <div class="row-btns">
-        <button id="btnSaveCfg" class="btn-sm primary" type="button">儲存設定</button>
-        <button id="btnTestDrive" class="btn-sm" type="button">測試 Drive 連線與寫入</button>
-        <button id="btnPullCatalog" class="btn-sm" type="button">更新最新豆單</button>
+        <button id="btnSaveCfg" class="btn-sm primary" type="button">儲存</button>
+        <button id="btnTestDrive" class="btn-sm" type="button">測試連線與寫入</button>
+        <button id="btnPullCatalog" class="btn-sm" type="button">更新豆單</button>
+        <button id="btnShowQr" class="btn-sm" type="button">顯示手機設定 QR</button>
       </div>
-      <pre id="driveDiag" class="diag">尚未測試。設定僅存於本機瀏覽器，不會上傳至 GitHub。</pre>
+      <div id="setupQr" class="setup-qr hidden"></div>
+      <pre id="driveDiag" class="diag">設定只存在這台裝置的瀏覽器。</pre>
     </div>
 
     <div class="card">
