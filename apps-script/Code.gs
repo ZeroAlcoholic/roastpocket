@@ -247,6 +247,17 @@ function handleUpload_(cfg, payload, payloadSha) {
   }
 }
 
+var BEAN_LIST_MAX = 20;
+
+// A sheet date cell as a number to sort by: a Date, or text such as 2026/11/02. Anything
+// else (empty, a note) sorts as oldest.
+function dateMs_(v) {
+  if (v instanceof Date) return isNaN(v.getTime()) ? 0 : v.getTime();
+  if (Object.prototype.toString.call(v) === '[object Date]') return Number(v) || 0;
+  var m = String(v || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : 0;
+}
+
 function readBeans_(ss, tabName) {
   // No guessing another tab: with one spreadsheet for both lists, that could be RoastLog.
   var sheet = ss.getSheetByName(tabName);
@@ -265,9 +276,19 @@ function readBeans_(ss, tabName) {
   // name:  what goes into the records (country + name + process).
   // A part already written inside the name column is not repeated.
   var cell = function (row, col) { return col >= 0 && col !== nameCol ? String(row[col] || '').trim() : ''; };
+  // Newest first, and only the newest BEAN_LIST_MAX: the phone's list is for picking what was
+  // bought lately, not for scrolling the whole purchase history. Newest = latest date in the
+  // date column; rows with the same date, with no date, or a sheet with no date column keep
+  // the rule "further down the sheet is newer".
+  var dateCol = findCol_(headers, ['日期', 'date']);
+  var order = [];
+  for (var i = 1; i < values.length; i++) order.push({ r: i, t: dateCol >= 0 ? dateMs_(values[i][dateCol]) : 0 });
+  order.sort(function (a, b) { return (b.t - a.t) || (b.r - a.r); });
+
   var list = [];
   var seen = {};
-  for (var r = 1; r < values.length; r++) {
+  for (var k = 0; k < order.length && list.length < BEAN_LIST_MAX; k++) {
+    var r = order[k].r;
     var row = values[r];
     var base = String(row[nameCol] || '').trim();
     if (!base) continue;

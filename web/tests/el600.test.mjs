@@ -404,7 +404,8 @@ test('End-to-end integration: web/src/sync.js <-> apps-script/Code.gs (ping, tes
   // 3. catalog
   const cat = await postToBridge(cfg, 'catalog', {}, mockFetch);
   assert.equal(cat.beans.length, 2);
-  assert.equal(cat.beans[0].name, '衣索比亞 耶加雪菲');
+  // No date column: the row further down is the newer one and comes first.
+  assert.deepEqual(cat.beans.map((b) => b.name), ['肯亞 AA', '衣索比亞 耶加雪菲']);
 
   // 4. upload + idempotent retry (must NOT duplicate RoastLog rows!)
   const uploadPayload = {

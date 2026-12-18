@@ -150,18 +150,33 @@ test('bean list: country + name + process columns; the list shows the short form
   const read = (rows) => JSON.parse(JSON.stringify(ctx.readBeans_({ getSheetByName: () => ({ getDataRange: () => ({ getValues: () => rows }) }) }, '最新豆')));
   const beans = read([HEAD, A, B, ['', '', '', '', '', '', '', '', '', '', '', '', '', '']]);
   assert.deepEqual(beans, [
-    { id: '衣索比亞 古吉 夏奇索 水洗', name: '衣索比亞 古吉 夏奇索 水洗', label: '古吉 夏奇索 水洗', remain: '' },
-    { id: '哥倫比亞 薇拉 粉紅波旁 日曬', name: '哥倫比亞 薇拉 粉紅波旁 日曬', label: '薇拉 粉紅波旁 日曬', remain: '' }
-  ]);
+    { id: '哥倫比亞 薇拉 粉紅波旁 日曬', name: '哥倫比亞 薇拉 粉紅波旁 日曬', label: '薇拉 粉紅波旁 日曬', remain: '' },
+    { id: '衣索比亞 古吉 夏奇索 水洗', name: '衣索比亞 古吉 夏奇索 水洗', label: '古吉 夏奇索 水洗', remain: '' }
+  ], 'newest date first');
   // Prices, dates and the English columns are never taken for the name, id or stock.
   for (const b of beans) assert.ok(!/620|103|Ethiopia|Guji|2026/.test(JSON.stringify(b)));
   // A new purchase added on top, and the same bean bought again: ids stay, no duplicate entry.
   const C = ['2026/12/10', 700, 116, 130, 1, 1, '肯亞', 'Kenya', '涅里 AA', 'Nyeri AA', '水洗', 'Washed', 'AA', '黑醋栗'];
   const later = read([HEAD, C, A, A, B]);
   assert.deepEqual(later.map((b) => b.id), ['肯亞 涅里 AA 水洗', beans[0].id, beans[1].id]);
+  assert.deepEqual(read([HEAD, B, A, C]).map((b) => b.id), later.map((b) => b.id), 'order comes from the date, not from the row');
   // Parts already in the name column are not written twice.
   const dup = read([['國家', '品名', '處理法'], ['肯亞', '肯亞 涅里 AA 水洗', '水洗']]);
   assert.deepEqual(dup, [{ id: '肯亞 涅里 AA 水洗', name: '肯亞 涅里 AA 水洗', label: '肯亞 涅里 AA 水洗', remain: '' }]);
   // The old three-column layout is unchanged.
   assert.deepEqual(read([['編號', '品名', '剩餘克數'], ['ETH-01', '耶加雪菲', 1500]]), [{ id: 'ETH-01', name: '耶加雪菲', label: '耶加雪菲', remain: 1500 }]);
+
+  // Only the newest 20, newest first. Dates as Date cells (what Sheets returns) and as text.
+  const many = [HEAD];
+  for (let i = 1; i <= 30; i++) many.push([i % 2 ? new Date(2026, 0, i) : `2026/1/${i}`, 0, 0, 0, 0, 0, '國', 'C', `豆${String(i).padStart(2, '0')}`, 'n', '水洗', 'W', '', '']);
+  const top = read(many);
+  assert.equal(top.length, 20);
+  assert.equal(top[0].label, '豆30 水洗');
+  assert.equal(top[19].label, '豆11 水洗');
+  assert.equal(read(many.slice(0, 6)).length, 5, 'fewer than 20: all of them');
+  // No date column: further down the sheet is newer.
+  const noDate = [['品名']];
+  for (let i = 1; i <= 25; i++) noDate.push([`豆${i}`]);
+  const nd = read(noDate);
+  assert.deepEqual([nd.length, nd[0].name, nd[19].name], [20, '豆25', '豆6']);
 });
