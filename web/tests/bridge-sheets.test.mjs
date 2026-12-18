@@ -147,7 +147,10 @@ test('bean list: country + name + process columns; the list shows the short form
   const HEAD = ['日期', '進貨價KG', '生豆價166G', '親友', '試算', 'count', '國家', 'Country', '產區品名', 'Name', '處理法', 'Process', 'Grade', '風味'];
   const A = ['2026/11/02', 620, 103, 120, 1, 3, '衣索比亞', 'Ethiopia', '古吉 夏奇索', 'Guji Shakiso', '水洗', 'Washed', 'G1', '柑橘、茉莉'];
   const B = ['2026/11/20', 540, 90, 110, 1, 2, '哥倫比亞', 'Colombia', '薇拉 粉紅波旁', 'Huila Pink Bourbon', '日曬', 'Natural', '', '莓果'];
-  const read = (rows) => JSON.parse(JSON.stringify(ctx.readBeans_({ getSheetByName: () => ({ getDataRange: () => ({ getValues: () => rows }) }) }, '最新豆')));
+  const book = (rows) => ({ getSheetByName: () => ({ getDataRange: () => ({ getValues: () => rows }) }) });
+  const full = (rows, limit = 20, newest = '') => JSON.parse(JSON.stringify(ctx.readBeanSheet_(book(rows), '最新豆', limit, newest)));
+  // The fields the list and the records are built from (the pass-through columns are checked below).
+  const read = (rows) => full(rows).beans.map(({ id, name, label, process, remain }) => ({ id, name, label, process, remain }));
   const beans = read([HEAD, A, B, ['', '', '', '', '', '', '', '', '', '', '', '', '', '']]);
   assert.deepEqual(beans, [
     { id: '哥倫比亞 薇拉 粉紅波旁 日曬', name: '哥倫比亞 薇拉 粉紅波旁 日曬', label: '薇拉 粉紅波旁 日曬', process: '日曬', remain: '' },
@@ -179,4 +182,97 @@ test('bean list: country + name + process columns; the list shows the short form
   for (let i = 1; i <= 25; i++) noDate.push([`豆${i}`]);
   const nd = read(noDate);
   assert.deepEqual([nd.length, nd[0].name, nd[19].name], [20, '豆25', '豆6']);
+
+  // What the connection test reports: which columns were understood, and the newest names.
+  const info = full([HEAD, A, B]);
+  assert.deepEqual(info.columns, { name: '產區品名', process: '處理法', country: '國家', date: '日期', id: '', remain: '' });
+  assert.deepEqual([info.header_row, info.total, info.beans[0].country], [1, 2, '哥倫比亞']);
+  // Text columns ride along for later use; prices and counts (numbers) never leave the sheet.
+  assert.deepEqual(info.beans[1].fields, { 日期: '2026/11/02', 國家: '衣索比亞', Country: 'Ethiopia', 產區品名: '古吉 夏奇索', Name: 'Guji Shakiso', 處理法: '水洗', Process: 'Washed', Grade: 'G1', 風味: '柑橘、茉莉' });
+  assert.ok(!/620|103|120/.test(JSON.stringify(info.beans)));
+  // A title row and an empty row above the header.
+  const titled = full([['2026 生豆採購', '', ''], [], HEAD, A, B]);
+  assert.deepEqual([titled.header_row, titled.beans.length, titled.beans[0].label], [3, 2, '薇拉 粉紅波旁 日曬']);
+  // "id" inside another word is not an id column; an exact "ID" header is.
+  assert.equal(full([['Acidity', '品名'], ['bright', '耶加雪菲']]).beans[0].id, '耶加雪菲');
+  assert.equal(full([['ID', '品名'], ['E-7', '耶加雪菲']]).beans[0].id, 'E-7');
+  // ROC-year dates sort with western ones; a date with no year counts as no date.
+  const roc = full([['日期', '品名'], ['115/12/01', '新'], ['2026/11/30', '舊'], ['3/5', '無年份']]);
+  assert.deepEqual(roc.beans.map((b) => b.name), ['新', '舊', '無年份']);
+  // The limit cuts the list, not the count.
+  assert.deepEqual([full(many, 5).beans.length, full(many, 5).total, full(many, 5).beans[0].label], [5, 30, '豆30 水洗']);
+});
+
+test('ping reports the script version and what it read; BEAN_LIMIT is checked', async () => {
+  const ping = await bridge(PROPS).call('ping');
+  assert.equal(ping.bridge_version, 3);
+  assert.deepEqual(ping.bean_preview, ['耶加雪菲']);
+  assert.equal(ping.bean_columns.name, '品名');
+  assert.equal((await bridge({ ...PROPS, BEAN_LIMIT: '5' }).call('catalog')).bridge_version, 3);
+  for (const bad of ['0', 'abc', '2.5', '999']) {
+    await assert.rejects(() => bridge({ ...PROPS, BEAN_LIMIT: bad }).call('ping'), /BEAN_LIMIT/);
+  }
+});
+
+test('bean list: undated rows, sheet direction, repeats and look-alikes', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8'), ctx);
+  const book = (rows) => ({ getSheetByName: () => ({ getDataRange: () => ({ getValues: () => rows }) }) });
+  const full = (rows, limit = 20, newest = '') => JSON.parse(JSON.stringify(ctx.readBeanSheet_(book(rows), '最新豆', limit, newest)));
+  const labels = (rows, limit, newest) => full(rows, limit, newest).beans.map((b) => b.label);
+  const H = ['日期', '國家', '產區品名', '處理法', '親友', 'count'];
+
+  // A bean just typed in with no date yet stays at the new end, in both sheet directions.
+  const down = [H]; for (let i = 1; i <= 22; i++) down.push([new Date(2026, 0, i), '國', `豆${i}`, '水洗', 100, 1]);
+  down.push(['', '國', '剛買', '日曬', 100, 1]);
+  assert.deepEqual([full(down).newest_at, labels(down)[0], labels(down)[1]], ['bottom', '剛買 日曬', '豆22 水洗']);
+  const up = [H, ['', '國', '剛買', '日曬', 100, 1]]; for (let i = 22; i >= 1; i--) up.push([new Date(2026, 0, i), '國', `豆${i}`, '水洗', 100, 1]);
+  assert.deepEqual([full(up).newest_at, labels(up)[0], labels(up)[1]], ['top', '剛買 日曬', '豆22 水洗']);
+  // An error value or a note in the date cell is "no date", not "oldest".
+  const err = [H, [new Date(2026, 0, 1), '國', '舊', '水洗'], [new Date(2026, 0, 2), '國', '中', '水洗'], ['#N/A', '國', '新', '水洗']];
+  assert.deepEqual(labels(err), ['新 水洗', '中 水洗', '舊 水洗']);
+  // No dates at all: bottom is the new end unless BEAN_NEWEST says top.
+  const bare = [['品名'], ['甲'], ['乙'], ['丙']];
+  assert.deepEqual(labels(bare), ['丙', '乙', '甲']);
+  assert.deepEqual(labels(bare, 20, 'top'), ['甲', '乙', '丙']);
+  assert.deepEqual(labels(bare, 2, 'top'), ['甲', '乙'], 'the limit keeps the new end');
+  // Same day: the row nearer the new end first.
+  const sameDay = [H, [new Date(2026, 0, 5), '國', '先', '水洗'], [new Date(2026, 0, 5), '國', '後', '水洗'], [new Date(2026, 0, 1), '國', '更早', '水洗']];
+  assert.deepEqual(labels(sameDay), ['先 水洗', '後 水洗', '更早 水洗'], 'dates fall down the sheet: top is new');
+
+  // Date spellings.
+  const d = (v) => ctx.dateMs_(v);
+  const day = Date.UTC(2026, 11, 10);
+  for (const ok of ['2026/12/10', '2026.12.10', '2026-12-10 進貨', '2026年12月10日', '115/12/10', '20261210', 20261210, '12/10/2026']) assert.equal(d(ok), day, ok);
+  for (const none of ['', '12/10', '#N/A', '待定', 46000, true, null]) assert.equal(d(none), 0, String(none));
+
+  // The process is a word of its own: 日曬 inside 厭氧日曬 does not merge two beans.
+  const proc = [H, [new Date(2026, 0, 1), '衣', '罕貝拉 厭氧日曬', '日曬'], [new Date(2026, 0, 2), '衣', '罕貝拉 厭氧日曬', '厭氧日曬'], [new Date(2026, 0, 3), '哥', '水洗廠 薇拉', '水洗']];
+  assert.deepEqual(labels(proc), ['水洗廠 薇拉 水洗', '罕貝拉 厭氧日曬', '罕貝拉 厭氧日曬 日曬']);
+  // Bought again, typed with a double space and a line break: one entry, at its newest row.
+  const again = [H, [new Date(2026, 0, 1), '衣', '古吉  夏奇索', '水洗'], [new Date(2026, 0, 2), '哥', '薇拉', '日曬'], [new Date(2026, 0, 3), '衣', '古吉\n夏奇索', '水洗']];
+  assert.deepEqual([labels(again), full(again).total], [['古吉 夏奇索 水洗', '薇拉 日曬'], 2]);
+  // Country left empty on one of the rows (merged cells): still one bean.
+  const merged = [H, [new Date(2026, 0, 2), '', '古吉', '水洗'], [new Date(2026, 0, 1), '衣索比亞', '古吉', '水洗']];
+  assert.deepEqual(full(merged, 20, 'top').beans.map((b) => [b.label, b.country]), [['古吉 水洗', '']]);
+  // Two different countries with the same name and process are two beans, told apart in the list.
+  const two = [H, [new Date(2026, 0, 1), '肯亞', 'AA', '水洗'], [new Date(2026, 0, 2), '坦尚尼亞', 'AA', '水洗']];
+  assert.deepEqual(full(two).beans.map((b) => [b.label, b.name]), [['AA 水洗', '坦尚尼亞 AA 水洗'], ['肯亞 AA 水洗', '肯亞 AA 水洗']]);
+  // Names that are also object property names are beans like any other.
+  assert.deepEqual(labels([['品名'], ['constructor'], ['toString'], ['__proto__']]).sort(), ['__proto__', 'constructor', 'toString']);
+  // Price and count columns never ride along, even as text; Country does.
+  const priv = full([['日期', '國家', 'Country', '產區品名', '處理法', '親友', 'count', '進貨價KG'], ['2026/1/1', '衣', 'Ethiopia', '古吉', '水洗', '親友價 500', '3包', '620元']]);
+  assert.deepEqual(Object.keys(priv.beans[0].fields).sort(), ['Country', '國家', '日期', '產區品名', '處理法'].sort());
+});
+
+test('a wrong bean setting stops the bean list with its reason, and uploads still work', async () => {
+  for (const props of [{ BEAN_LIMIT: '0' }, { BEAN_NEWEST: 'left' }]) {
+    const { call } = bridge({ ...PROPS, ...props });
+    await assert.rejects(() => call('ping'), /BEAN_(LIMIT|NEWEST)/);
+    await assert.rejects(() => call('catalog'), /BEAN_(LIMIT|NEWEST)/);
+    const up = await call('upload', { session_id: 'S9', files: { 'session.json': '{}\n' }, summary_rows: [ROW] });
+    assert.equal(up.rows_appended, 1);
+  }
+  assert.equal((await bridge({ ...PROPS, BEAN_NEWEST: 'top' }).call('ping')).bean_newest_at, 'top');
+  assert.equal((await bridge(PROPS).call('ping')).bean_newest_at, 'bottom');
 });

@@ -33,6 +33,8 @@ import {
   saveSyncConfig,
   loadCachedCatalog,
   saveCachedCatalog,
+  bridgeVersionLine,
+  beanSheetLines,
   postToBridge,
   formatSamplesCsv
 } from './sync.js';
@@ -137,6 +139,8 @@ function populateCatalog(beans) {
   catalogBeans = beans || [];
   const sel = $('beanSelect');
   const prev = sel.value;
+  const prevOpt = prev ? sel.options[sel.selectedIndex] : null;
+  const kept = prevOpt ? { name: prevOpt.dataset.name || '', text: prevOpt.textContent } : null;
   sel.innerHTML = '';
   const adhoc = document.createElement('option');
   adhoc.value = '';
@@ -149,6 +153,16 @@ function populateCatalog(beans) {
     const rem = b.remain !== '' && b.remain !== undefined ? ` (${b.remain})` : '';
     // label = the short form for this narrow list; the records keep the full name.
     opt.textContent = `${b.label || b.name}${rem}`;
+    sel.appendChild(opt);
+  }
+  // The bean already chosen stays chosen when a refreshed list no longer has it (renamed in
+  // the sheet, or pushed out of the newest ones): a choice that silently turned into
+  // 臨時豆 would put the wrong bean in the record.
+  if (prev && kept && ![...sel.options].some((o) => o.value === prev)) {
+    const opt = document.createElement('option');
+    opt.value = prev;
+    opt.dataset.name = kept.name;
+    opt.textContent = kept.text;
     sel.appendChild(opt);
   }
   if (prev) sel.value = prev;
@@ -1003,7 +1017,8 @@ async function boot() {
     out.textContent = '1/2 正在測試連線與讀取最新豆單 (ping)…';
     try {
       const p = await postToBridge(cfg, 'ping', {});
-      out.textContent = `1/2 PASS：資料夾「${p.folder_name}」· 豆單「${p.bean_sheet_name}」${p.bean_count} 筆 · 紀錄「${p.log_sheet_name}」\n2/2 正在測試 Drive 寫入…`;
+      out.textContent = [`1/2 PASS：資料夾「${p.folder_name}」· 豆單「${p.bean_sheet_name}」${p.bean_count} 筆 · 紀錄「${p.log_sheet_name}」`,
+        bridgeVersionLine(p), ...beanSheetLines(p), '2/2 正在測試 Drive 寫入…'].join('\n');
       const w = await postToBridge(cfg, 'test_write', {});
       out.textContent += `\n2/2 PASS：寫入回讀一致 (${w.verified_sha256.slice(0, 16)}…) 並已自動清理測試檔。\n✅ Google Drive 連動驗證成功！`;
       await refreshCatalogSilent();
@@ -1018,7 +1033,7 @@ async function boot() {
       const res = await postToBridge(cfg, 'catalog', {});
       saveCachedCatalog(res.beans || [], res.updated_utc || Date.now());
       populateCatalog(res.beans || []);
-      $('driveDiag').textContent = `✅ 已更新豆單：共 ${(res.beans || []).length} 款豆子。`;
+      $('driveDiag').textContent = `✅ 已更新豆單：共 ${(res.beans || []).length} 款豆子。\n${bridgeVersionLine(res)}`;
     } catch (err) {
       $('driveDiag').textContent = `❌ 更新豆單失敗：${err.message}`;
     }

@@ -330,3 +330,20 @@ test('bean tag: the process is its own tag; the live batch wins over the next se
   assert.equal(beanTagModel({ batch: null, selected: { beanId: '', beanName: '臨時豆' }, catalog }), null);
   assert.equal(beanTagModel({ batch: { beanId: '', beanName: '' }, selected: sel, catalog }), null);
 });
+
+test('settings panel: says when the deployed Code.gs is older than this page, and what it read of the bean sheet', async () => {
+  const { bridgeVersionLine, beanSheetLines, BRIDGE_VERSION_WANTED } = await import('../src/sync.js');
+  assert.match(bridgeVersionLine({ bridge_version: BRIDGE_VERSION_WANTED }), /最新/);
+  assert.match(bridgeVersionLine({ bridge_version: BRIDGE_VERSION_WANTED + 1 }), /最新/);
+  assert.match(bridgeVersionLine({ bridge_version: BRIDGE_VERSION_WANTED - 1 }), /舊版/);
+  assert.match(bridgeVersionLine({}), /舊版（無版本號/);
+  // The page and the script must name the same version.
+  const gs = readFileSync(new URL('../../apps-script/Code.gs', import.meta.url), 'utf8');
+  assert.equal(Number(/var BRIDGE_VERSION = (\d+);/.exec(gs)[1]), BRIDGE_VERSION_WANTED);
+  assert.deepEqual(beanSheetLines({ bean_count: 20, bean_total: 57, bean_header_row: 1, bean_preview: ['古吉 水洗'], bean_columns: { name: '產區品名', process: '處理法', country: '', date: '日期' } }), [
+    '豆單欄位（第 1 列）：品名=「產區品名」 處理法=「處理法」 國家=無 日期=「日期」',
+    '豆單共 57 支，手機列最新 20 支（新豆在試算表下方）',
+    '最新：古吉 水洗'
+  ]);
+  assert.deepEqual(beanSheetLines({ bean_count: 3 }), [], 'an older script: nothing to say');
+});

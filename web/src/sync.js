@@ -7,6 +7,27 @@ import { computeProfile } from './profile.js';
 const CFG_KEY = 'el600_sync_cfg_v1';
 const CATALOG_KEY = 'el600_bean_catalog_v1';
 
+// The apps-script/Code.gs version this page was written for (BRIDGE_VERSION there).
+export const BRIDGE_VERSION_WANTED = 3;
+
+// One line for the settings panel: is the deployed script the current one?
+export function bridgeVersionLine(res) {
+  const v = Number(res && res.bridge_version) || 0;
+  if (v >= BRIDGE_VERSION_WANTED) return `Code.gs 版本 ${v}（最新）`;
+  return `⚠ Code.gs 是舊版（${v || '無版本號'}，需要 ${BRIDGE_VERSION_WANTED}）：貼上新版 Code.gs，部署時選「新版本」`;
+}
+
+// What the script understood of the bean sheet, for the connection test.
+export function beanSheetLines(p) {
+  if (!p || !p.bean_columns) return [];
+  const c = p.bean_columns;
+  const col = (label, v) => `${label}=${v ? `「${v}」` : '無'}`;
+  const lines = [`豆單欄位（第 ${p.bean_header_row} 列）：${col('品名', c.name)} ${col('處理法', c.process)} ${col('國家', c.country)} ${col('日期', c.date)}`];
+  if (p.bean_total !== undefined) lines.push(`豆單共 ${p.bean_total} 支，手機列最新 ${p.bean_count} 支（新豆在試算表${p.bean_newest_at === 'top' ? '上方' : '下方'}）`);
+  if (p.bean_preview && p.bean_preview.length) lines.push(`最新：${p.bean_preview.join('、')}`);
+  return lines;
+}
+
 function toHex(buf) {
   const arr = new Uint8Array(buf);
   let out = '';
