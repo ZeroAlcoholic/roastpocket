@@ -140,3 +140,28 @@ test('retry after a run that stopped half way: no duplicate rows, no duplicate f
 test('bean list tab missing: a clear error, never another tab', async () => {
   await assert.rejects(() => bridge({ ...PROPS, BEAN_TAB: '不存在' }).call('catalog'), /找不到頁籤「不存在」/);
 });
+
+test('bean list: country + name + process columns; the list shows the short form; ids survive a new row on top', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(path.join(ROOT, 'apps-script', 'Code.gs'), 'utf8'), ctx);
+  const HEAD = ['日期', '進貨價KG', '生豆價166G', '親友', '試算', 'count', '國家', 'Country', '產區品名', 'Name', '處理法', 'Process', 'Grade', '風味'];
+  const A = ['2026/11/02', 620, 103, 120, 1, 3, '衣索比亞', 'Ethiopia', '古吉 夏奇索', 'Guji Shakiso', '水洗', 'Washed', 'G1', '柑橘、茉莉'];
+  const B = ['2026/11/20', 540, 90, 110, 1, 2, '哥倫比亞', 'Colombia', '薇拉 粉紅波旁', 'Huila Pink Bourbon', '日曬', 'Natural', '', '莓果'];
+  const read = (rows) => JSON.parse(JSON.stringify(ctx.readBeans_({ getSheetByName: () => ({ getDataRange: () => ({ getValues: () => rows }) }) }, '最新豆')));
+  const beans = read([HEAD, A, B, ['', '', '', '', '', '', '', '', '', '', '', '', '', '']]);
+  assert.deepEqual(beans, [
+    { id: '衣索比亞 古吉 夏奇索 水洗', name: '衣索比亞 古吉 夏奇索 水洗', label: '古吉 夏奇索 水洗', remain: '' },
+    { id: '哥倫比亞 薇拉 粉紅波旁 日曬', name: '哥倫比亞 薇拉 粉紅波旁 日曬', label: '薇拉 粉紅波旁 日曬', remain: '' }
+  ]);
+  // Prices, dates and the English columns are never taken for the name, id or stock.
+  for (const b of beans) assert.ok(!/620|103|Ethiopia|Guji|2026/.test(JSON.stringify(b)));
+  // A new purchase added on top, and the same bean bought again: ids stay, no duplicate entry.
+  const C = ['2026/12/10', 700, 116, 130, 1, 1, '肯亞', 'Kenya', '涅里 AA', 'Nyeri AA', '水洗', 'Washed', 'AA', '黑醋栗'];
+  const later = read([HEAD, C, A, A, B]);
+  assert.deepEqual(later.map((b) => b.id), ['肯亞 涅里 AA 水洗', beans[0].id, beans[1].id]);
+  // Parts already in the name column are not written twice.
+  const dup = read([['國家', '品名', '處理法'], ['肯亞', '肯亞 涅里 AA 水洗', '水洗']]);
+  assert.deepEqual(dup, [{ id: '肯亞 涅里 AA 水洗', name: '肯亞 涅里 AA 水洗', label: '肯亞 涅里 AA 水洗', remain: '' }]);
+  // The old three-column layout is unchanged.
+  assert.deepEqual(read([['編號', '品名', '剩餘克數'], ['ETH-01', '耶加雪菲', 1500]]), [{ id: 'ETH-01', name: '耶加雪菲', label: '耶加雪菲', remain: 1500 }]);
+});

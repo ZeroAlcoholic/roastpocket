@@ -143,7 +143,8 @@ function populateCatalog(beans) {
     opt.value = b.id;
     opt.dataset.name = b.name;
     const rem = b.remain !== '' && b.remain !== undefined ? ` (${b.remain})` : '';
-    opt.textContent = `${b.name}${rem}`;
+    // label = the short form for this narrow list; the records keep the full name.
+    opt.textContent = `${b.label || b.name}${rem}`;
     sel.appendChild(opt);
   }
   if (prev) sel.value = prev;

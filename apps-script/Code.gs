@@ -257,16 +257,31 @@ function readBeans_(ss, tabName) {
   var idCol = findCol_(headers, ['豆款ID', '編號', 'ID', 'id', '批號', 'bean_id']);
   var nameCol = findCol_(headers, ['品名', '豆名', '豆款', '名稱', 'name', '豆子']);
   var remCol = findCol_(headers, ['剩餘', '餘量', '克數', '庫存', '重量', 'remain']);
+  var countryCol = findCol_(headers, ['國家', '產國', '國別']);
+  var processCol = findCol_(headers, ['處理法', '處理方式', '處理']);
   if (nameCol < 0) nameCol = 0;
 
+  // label: what the phone's narrow list shows (name + process).
+  // name:  what goes into the records (country + name + process).
+  // A part already written inside the name column is not repeated.
+  var cell = function (row, col) { return col >= 0 && col !== nameCol ? String(row[col] || '').trim() : ''; };
   var list = [];
+  var seen = {};
   for (var r = 1; r < values.length; r++) {
     var row = values[r];
-    var name = String(row[nameCol] || '').trim();
-    if (!name) continue;
-    var id = idCol >= 0 ? String(row[idCol] || '').trim() : ('ROW-' + (r + 1));
-    var rem = remCol >= 0 ? row[remCol] : '';
-    list.push({ id: id || ('ROW-' + (r + 1)), name: name, remain: rem });
+    var base = String(row[nameCol] || '').trim();
+    if (!base) continue;
+    var process = cell(row, processCol);
+    var country = cell(row, countryCol);
+    var label = process && base.indexOf(process) === -1 ? base + ' ' + process : base;
+    var name = country && label.indexOf(country) === -1 ? country + ' ' + label : label;
+    // No id column: the full name is the id. A row number would point at another bean as
+    // soon as a row is added above it or the list is sorted.
+    var id = (idCol >= 0 ? String(row[idCol] || '').trim() : '') || name;
+    // The same bean bought twice (two rows) is one entry in the list.
+    if (seen[id]) continue;
+    seen[id] = true;
+    list.push({ id: id, name: name, label: label, remain: remCol >= 0 ? row[remCol] : '' });
   }
   return list;
 }

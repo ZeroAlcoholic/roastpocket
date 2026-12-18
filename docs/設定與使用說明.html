@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EL600 烘焙紀錄：設定與使用說明</title>
+<style>
+  :root { --ink: #1c2622; --mute: #5d6b65; --line: #d9e0dc; --bg: #f5f7f4; --card: #fff; --teal: #146949; --gold: #9a6a12; --warn-bg: #fff6df; --code-bg: #eef2ef; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.7 "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { margin: 0 0 4px; font-size: 28px; line-height: 1.3; }
+  .lead { margin: 0 0 20px; color: var(--mute); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 26px; }
+  nav a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--teal); text-decoration: none; font-size: 15px; font-weight: 700; }
+  h2 { margin: 38px 0 6px; padding-top: 8px; font-size: 22px; border-top: 2px solid var(--ink); }
+  h2 small { font-size: 15px; font-weight: 400; color: var(--mute); }
+  .step { display: grid; grid-template-columns: 44px 1fr; gap: 14px; margin: 14px 0; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .num { width: 40px; height: 40px; border-radius: 50%; background: var(--teal); color: #fff; font-weight: 800; font-size: 19px; display: flex; align-items: center; justify-content: center; }
+  .step h3 { margin: 4px 0 6px; font-size: 18px; }
+  .step ol, .step ul { margin: 6px 0; padding-left: 22px; }
+  .step li { margin: 5px 0; }
+  .where { display: inline-block; margin-bottom: 4px; padding: 1px 9px; border-radius: 6px; background: var(--code-bg); color: var(--mute); font-size: 13px; font-weight: 700; }
+  kbd { padding: 1px 8px; border: 1px solid #b9c4be; border-bottom-width: 2px; border-radius: 6px; background: #fbfcfb; font: inherit; font-weight: 700; white-space: nowrap; }
+  code { padding: 1px 6px; border-radius: 5px; background: var(--code-bg); font: 15px/1.4 Consolas, "Cascadia Mono", monospace; word-break: break-all; }
+  .ok { color: var(--teal); font-weight: 700; }
+  .note { margin: 10px 0 0; padding: 9px 12px; border-left: 4px solid var(--gold); border-radius: 6px; background: var(--warn-bg); font-size: 15.5px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 16px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--mute); font-size: 14px; }
+  .check li { list-style: none; margin-left: -22px; }
+  .check input { width: 18px; height: 18px; margin-right: 8px; vertical-align: -3px; }
+  footer { margin-top: 40px; color: var(--mute); font-size: 14px; }
+  @media print { body { background: #fff; font-size: 12.5pt; } nav { display: none; } .step { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>EL600 烘焙紀錄：設定與使用說明</h1>
+  <p class="lead">第一次設定約 5 分鐘，只做一次。之後手機開網頁就能用。打勾的進度只留在這一頁，重新整理會清掉。</p>
+
+  <nav>
+    <a href="#prep">一、準備</a>
+    <a href="#script">二、Google 端設定</a>
+    <a href="#phone">三、傳到手機</a>
+    <a href="#drill">四、先演練</a>
+    <a href="#roast">五、正式烘焙</a>
+    <a href="#care">六、維護</a>
+    <a href="#trouble">七、出問題時</a>
+  </nav>
+
+  <h2 id="prep">一、準備 <small>在電腦上做</small></h2>
+
+  <div class="step">
+    <div class="num">1</div>
+    <div>
+      <h3>確認手邊有這些</h3>
+      <ul class="check">
+        <li><label><input type="checkbox">電腦，瀏覽器用 Chrome</label></li>
+        <li><label><input type="checkbox">Google 帳號 A（有「最新豆」豆單試算表）</label></li>
+        <li><label><input type="checkbox">Google 帳號 B（放烘焙紀錄；以下都用 B 登入）</label></li>
+        <li><label><input type="checkbox">烘豆紀錄網頁的正式網址（網址結尾是 <code>.html</code>，不是 127.0.0.1）</label></li>
+        <li><label><input type="checkbox">Xperia X 手機，連上 Wi-Fi</label></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">2</div>
+    <div>
+      <h3>建立放檔案的資料夾，記下 FOLDER_ID</h3>
+      <span class="where">電腦 · Google 雲端硬碟 · 帳號 B</span>
+      <ol>
+        <li>開 Google 雲端硬碟，新增資料夾，命名 <code>EL600</code>。</li>
+        <li>點進這個資料夾。</li>
+        <li>看網址列。<code>/folders/</code> 後面那一長串就是 <b>FOLDER_ID</b>，複製到記事本。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">3</div>
+    <div>
+      <h3>記下豆單的 BEAN_SHEET_ID</h3>
+      <span class="where">電腦 · Google 試算表</span>
+      <ol>
+        <li>用帳號 A 開豆單試算表，按 <kbd>共用</kbd>，加入帳號 B，權限選「檢視者」。</li>
+        <li>看網址列。<code>/d/</code> 和 <code>/edit</code> 中間那一長串就是 <b>BEAN_SHEET_ID</b>，複製到記事本。</li>
+      </ol>
+      <p>程式只讀三欄，其他欄（日期、價格、英文欄、風味）都不看：</p>
+      <table>
+        <tr><th>表頭</th><th>用途</th></tr>
+        <tr><td>產區品名</td><td>必要。這一格空白的列會跳過。</td></tr>
+        <tr><td>處理法</td><td>接在品名後面。手機清單顯示「品名 處理法」。</td></tr>
+        <tr><td>國家</td><td>只寫進紀錄：「國家 品名 處理法」。手機清單不顯示，省寬度。</td></tr>
+      </table>
+      <p class="note">豆單只會被讀取，程式不會寫入。頁籤名稱要是「最新豆」；不是的話，步驟 6 多加一筆 <code>BEAN_TAB</code> 填實際名稱。同一支豆有兩列時，清單只出現一次。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">4</div>
+    <div>
+      <h3>建立紀錄試算表，記下 LOG_SHEET_ID</h3>
+      <span class="where">電腦 · Google 試算表 · 帳號 B</span>
+      <ol>
+        <li>用帳號 B 新建一份空白試算表，命名「烘焙紀錄」。</li>
+        <li>同樣取 <code>/d/</code> 和 <code>/edit</code> 中間那一長串，就是 <b>LOG_SHEET_ID</b>，複製到記事本。</li>
+      </ol>
+      <p>不用自己建頁籤，<code>RoastLog</code> 頁籤會自動建立。</p>
+    </div>
+  </div>
+
+  <h2 id="script">二、Google 端設定 <small>在電腦上做，用帳號 B</small></h2>
+
+  <div class="step">
+    <div class="num">5</div>
+    <div>
+      <h3>建立 Apps Script 專案並貼上程式</h3>
+      <span class="where">電腦 · script.google.com</span>
+      <ol>
+        <li>開 <code>https://script.google.com</code>，按左上角 <kbd>新專案</kbd>。</li>
+        <li>點最上面的專案名稱，改成 <code>EL600-Bridge</code>。</li>
+        <li>編輯器裡原本的內容全選刪除。</li>
+        <li>用記事本開專案資料夾裡的 <code>apps-script\Code.gs</code>，全選複製，貼進編輯器。</li>
+        <li>按 <kbd>Ctrl</kbd> + <kbd>S</kbd> 儲存。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">6</div>
+    <div>
+      <h3>產生金鑰，填入四筆設定</h3>
+      <span class="where">電腦 · 烘豆紀錄網頁 ＋ Apps Script</span>
+      <ol>
+        <li>另開一個分頁，開烘豆紀錄網頁的正式網址。</li>
+        <li>按右上角 <kbd>設定</kbd>。</li>
+        <li>在「金鑰（SECRET）」欄旁按 <kbd>產生</kbd>。欄位會填入 64 個字，全選複製。</li>
+        <li>回到 Apps Script，按左側齒輪 <kbd>專案設定</kbd>。</li>
+        <li>捲到最下面「指令碼屬性」，按 <kbd>編輯指令碼屬性</kbd>，新增這四筆後按儲存：</li>
+      </ol>
+      <table>
+        <tr><th>屬性</th><th>值</th></tr>
+        <tr><td><code>SECRET</code></td><td>剛才複製的 64 個字</td></tr>
+        <tr><td><code>FOLDER_ID</code></td><td>步驟 2 記下的</td></tr>
+        <tr><td><code>BEAN_SHEET_ID</code></td><td>步驟 3 記下的</td></tr>
+        <tr><td><code>LOG_SHEET_ID</code></td><td>步驟 4 記下的</td></tr>
+      </table>
+      <p class="note">烘豆紀錄網頁那個分頁先不要關，步驟 8 還要用。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">7</div>
+    <div>
+      <h3>部署成網頁應用程式，複製 /exec 網址</h3>
+      <span class="where">電腦 · Apps Script</span>
+      <ol>
+        <li>按右上角 <kbd>部署</kbd> → <kbd>新增部署作業</kbd>。</li>
+        <li>按「選取類型」旁的齒輪，選 <kbd>網頁應用程式</kbd>。</li>
+        <li>「執行身分」選 <b>我</b>。</li>
+        <li>「誰可以存取」選 <b>所有人</b>。</li>
+        <li>按 <kbd>部署</kbd>。</li>
+        <li>第一次會跳授權視窗：選帳號 B → <kbd>進階</kbd> → <kbd>前往 EL600-Bridge</kbd> → <kbd>允許</kbd>。</li>
+        <li>畫面顯示「網頁應用程式」網址，結尾是 <code>/exec</code>。按複製。</li>
+      </ol>
+      <p class="note">選「所有人」是因為手機不登入 Google。沒有金鑰的請求一律被拒絕，所以知道網址也沒用。</p>
+    </div>
+  </div>
+
+  <h2 id="phone">三、把設定傳到手機 <small>不用打字</small></h2>
+
+  <div class="step">
+    <div class="num">8</div>
+    <div>
+      <h3>在電腦存好設定並測試</h3>
+      <span class="where">電腦 · 烘豆紀錄網頁 · 設定</span>
+      <ol>
+        <li>回到步驟 6 那個分頁。在「Apps Script 網址（/exec）」欄貼上剛才的網址。</li>
+        <li>按 <kbd>儲存</kbd>。</li>
+        <li>按 <kbd>測試連線與寫入</kbd>。</li>
+        <li>下方出現兩行 <span class="ok">PASS</span> 才往下做。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">9</div>
+    <div>
+      <h3>手機掃 QR</h3>
+      <span class="where">電腦顯示 · 手機掃描</span>
+      <ol>
+        <li>電腦按 <kbd>顯示手機設定 QR</kbd>。</li>
+        <li>手機開相機（或 Google 智慧鏡頭）對準 QR，點跳出的連結。</li>
+        <li>手機會用 Chrome 開啟網頁、套用設定並自動測試。看到兩行 <span class="ok">PASS</span> 就完成。</li>
+        <li>電腦按 <kbd>關閉</kbd>，QR 會消失。</li>
+      </ol>
+      <p class="note">QR 裡有金鑰，不要截圖或傳給別人。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">10</div>
+    <div>
+      <h3>把網頁加到手機主畫面</h3>
+      <span class="where">手機 · Chrome</span>
+      <ol>
+        <li>在網頁上按 Chrome 右上角 <kbd>⋮</kbd>。</li>
+        <li>按 <kbd>加到主畫面</kbd>，再按 <kbd>新增</kbd>。</li>
+        <li>之後都從主畫面的圖示開啟。</li>
+      </ol>
+      <p>從圖示開啟沒有網址列，曲線比較大。開過一次後，沒有網路也能開。</p>
+    </div>
+  </div>
+
+  <h2 id="drill">四、先演練一次 <small>不接烘豆機</small></h2>
+
+  <div class="step">
+    <div class="num">11</div>
+    <div>
+      <h3>跑一鍋模擬，確認資料有進 Google</h3>
+      <span class="where">手機</span>
+      <ol>
+        <li>按 <kbd>設定</kbd> → 捲到最下面 → 按 <kbd>開啟模擬訊號演練</kbd> → 按 <kbd>關閉</kbd>。</li>
+        <li>按 <kbd>開場</kbd>。</li>
+        <li>按上方的 <kbd>豆入鍋</kbd>，模擬溫度開始下降再回升。</li>
+        <li>長按 <kbd>入豆</kbd>：按住到進度條滿，再放開。</li>
+        <li>等一兩分鐘，按上方的 <kbd>豆出鍋</kbd>，再長按 <kbd>下豆</kbd>。</li>
+        <li>等「撤回」的 10 秒倒數結束，長按 <kbd>結束</kbd>。</li>
+        <li>畫面顯示「已上傳 1 場」。</li>
+      </ol>
+      <p>到電腦確認：雲端硬碟 <code>EL600/sessions/</code> 多一個 <code>SIM_</code> 開頭的資料夾；「烘焙紀錄」試算表的 <code>RoastLog</code> 多一列。</p>
+      <p class="note">演練完記得回 <kbd>設定</kbd> 關掉模擬訊號。畫面左上角有「演練」標籤時，讀到的不是真的溫度。</p>
+    </div>
+  </div>
+
+  <h2 id="roast">五、正式烘焙</h2>
+
+  <div class="step">
+    <div class="num">12</div>
+    <div>
+      <h3>接上烘豆機，開場</h3>
+      <span class="where">手機 · 機旁</span>
+      <ol>
+        <li>手機接上轉接線，連到 EL600。</li>
+        <li>從主畫面開啟網頁，按 <kbd>連 EL600</kbd>。</li>
+        <li>第一次會跳 Chrome 的視窗：點清單裡的 USB 裝置，按 <kbd>連線</kbd>。</li>
+        <li>大字溫度出現數字後，在下方選豆子、填克數。</li>
+        <li>按 <kbd>開場</kbd>。畫面會進全螢幕，開始預熱記錄。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">13</div>
+    <div>
+      <h3>每一鍋的按鍵順序</h3>
+      <table>
+        <tr><th>時機</th><th>動作</th></tr>
+        <tr><td>豆子倒進鍋</td><td>長按 <kbd>入豆</kbd></td></tr>
+        <tr><td>調火力或風門</td><td>按 <kbd>−</kbd> <kbd>＋</kbd>，或點中間的數字直接選</td></tr>
+        <tr><td>豆子轉黃</td><td>點 <kbd>轉黃</kbd></td></tr>
+        <tr><td>聽到一爆</td><td>點 <kbd>一爆</kbd>（之後這顆變成 <kbd>二爆</kbd>）</td></tr>
+        <tr><td>豆子出鍋</td><td>長按 <kbd>下豆</kbd></td></tr>
+        <tr><td>按錯了</td><td>10 秒內點 <kbd>撤回</kbd></td></tr>
+      </table>
+      <ul>
+        <li>外框亮金色的鍵是下一步。</li>
+        <li>下豆後圖表區顯示這一鍋的摘要。直接長按 <kbd>入豆</kbd> 就開始下一鍋。</li>
+        <li>忘了按也沒關係：畫面偵測到入豆或下豆時會跳出建議，點一下就補記。</li>
+        <li>按住曲線可以看那個時間點的溫度與升溫率。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">14</div>
+    <div>
+      <h3>收場</h3>
+      <ol>
+        <li>最後一鍋下豆後，長按 <kbd>結束</kbd>。</li>
+        <li>有 Wi-Fi 時自動上傳，顯示「已上傳 1 場」。</li>
+        <li>沒有網路時資料留在手機，下次開啟網頁會自動補傳。</li>
+      </ol>
+      <p>每一鍋會產生一個 Artisan 的 <code>.alog</code> 檔，放在雲端硬碟該場次的資料夾裡。</p>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">15</div>
+    <div>
+      <h3>選填：目標線與室外溫濕度</h3>
+      <span class="where">手機或電腦 · 設定</span>
+      <ul>
+        <li><b>烘焙目標</b>：填目標入豆溫、下豆溫、發展比，按 <kbd>儲存目標</kbd>。會在曲線上畫成虛線。留空就不畫。</li>
+        <li><b>室外溫濕度</b>：按 <kbd>用目前位置</kbd> 或自己填座標，按 <kbd>儲存</kbd>。每鍋入豆時會記下當時的氣溫與濕度。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 id="care">六、維護</h2>
+
+  <div class="step">
+    <div class="num">16</div>
+    <div>
+      <h3>程式更新</h3>
+      <ul>
+        <li><b>網頁</b>：不用做任何事。手機下次開啟網頁就是新版。</li>
+        <li><b>Code.gs 有新版時</b>：到 Apps Script 貼上新版並儲存 → <kbd>部署</kbd> → <kbd>管理部署作業</kbd> → 鉛筆圖示 →「版本」選 <kbd>新版本</kbd> → <kbd>部署</kbd>。網址不變，手機不用重設。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="num">17</div>
+    <div>
+      <h3>手機遺失或換手機</h3>
+      <ol>
+        <li>到 Apps Script → <kbd>專案設定</kbd> → 指令碼屬性。</li>
+        <li>把 <code>SECRET</code> 改成一組新的字並儲存。舊手機立刻失效，不用重新部署。</li>
+        <li>新手機：從步驟 6 的「產生」開始重做，把新金鑰填進 <code>SECRET</code>，再做步驟 8 到 10。</li>
+      </ol>
+    </div>
+  </div>
+
+  <h2 id="trouble">七、出問題時</h2>
+
+  <table>
+    <tr><th>看到的情況</th><th>怎麼做</th></tr>
+    <tr><td>測試連線沒有出現 PASS</td><td>檢查四筆指令碼屬性有沒有多空格；確認步驟 7「誰可以存取」是「所有人」；確認貼的網址結尾是 <code>/exec</code>。</td></tr>
+    <tr><td>豆單選不到豆子</td><td>設定 → <kbd>更新豆單</kbd>。還是沒有就確認豆單已分享給帳號 B、頁籤叫「最新豆」。</td></tr>
+    <tr><td>按「連 EL600」清單是空的</td><td>拔掉轉接線重插；確認是從 Chrome 或主畫面圖示開啟，不是別的瀏覽器。</td></tr>
+    <tr><td>溫度顯示變暗或出現「---.-」</td><td>短暫變暗是單筆沒讀到，會自己恢復。持續幾秒以上就檢查接線；程式每 3 秒會自動重連。</td></tr>
+    <tr><td>烘到一半網頁被關掉</td><td>直接再開啟。會接續同一場，離開的那段在曲線上是缺口。</td></tr>
+    <tr><td>顯示「N 場待上傳」</td><td>連上 Wi-Fi 後開啟網頁，或到設定按 <kbd>立即全部同步</kbd>。</td></tr>
+    <tr><td>顯示「封存失敗」</td><td>資料還在手機。重新整理網頁，會再封存一次。</td></tr>
+  </table>
+
+  <footer>對應 2026-12-19 的程式版本。這份說明沒有在 Xperia X 實機上逐步走過；畫面文字取自程式。</footer>
+</main>
+</body>
+</html>
