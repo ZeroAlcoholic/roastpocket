@@ -159,11 +159,11 @@ test('double-tap guard: knob note right after another mark is kept, same-type re
   const r = new RoastStateMachine();
   const rec = (type, ms, value = null) => r.record(type, { pressMs: ms, confirmMs: ms, utcMs: 0, value });
   assert.ok(r.record('charge', { pressMs: 0, confirmMs: 2000, utcMs: 0 }));
-  assert.ok(rec('crack', 60000));
-  assert.ok(rec('heat', 60200, 2), 'heat right after crack must be kept');
+  assert.ok(rec('yellow', 60000));
+  assert.ok(rec('heat', 60200, 2), 'heat right after a mark must be kept');
   assert.ok(rec('air', 60300, 3), 'air right after heat must be kept');
   assert.ok(!rec('air', 60400, 4), 'a second air within 450 ms is a double tap');
-  assert.ok(rec('yellow', 60500), 'a mark right after a knob note is kept');
+  assert.ok(rec('crack', 60500), 'a mark right after a knob note is kept');
 });
 
 test('drill resume: a recovered virtual roaster continues near the last reading (no false step)', () => {
@@ -182,8 +182,8 @@ test('double-tap guard is symmetric: a crack right after a knob note is kept', a
   const rec = (type, ms, value = null) => r.record(type, { pressMs: ms, confirmMs: ms, utcMs: 0, value });
   assert.ok(r.record('charge', { pressMs: 0, confirmMs: 2000, utcMs: 0 }));
   assert.ok(rec('heat', 60000, 2));
-  assert.ok(rec('crack', 60300), 'crack 300 ms after a heat note must be kept');
-  assert.ok(rec('yellow', 120000));
+  assert.ok(rec('yellow', 60300), 'a mark 300 ms after a heat note must be kept');
+  assert.ok(rec('crack', 120000));
   assert.ok(!r.record('drop', { pressMs: 119000, confirmMs: 120300, utcMs: 0 }), 'two non-knob marks keep the guard');
 });
 

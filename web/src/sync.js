@@ -96,19 +96,37 @@ export function saveCachedCatalog(beans, updatedUtc = Date.now()) {
   return data;
 }
 
-export async function postToBridge(cfg, action, payload = {}, fetchImpl = globalThis.fetch) {
+// An upload writes a dozen files and the sheet rows on the server; the other actions are short.
+export const BRIDGE_TIMEOUT_MS = Object.freeze({ upload: 180000, other: 30000 });
+
+export async function postToBridge(cfg, action, payload = {}, fetchImpl = globalThis.fetch,
+  timeoutMs = action === 'upload' ? BRIDGE_TIMEOUT_MS.upload : BRIDGE_TIMEOUT_MS.other) {
   if (!cfg || !cfg.url || !cfg.secret) {
     throw new Error('尚未設定 Google Apps Script 網址與金鑰');
   }
   const body = await buildSignedBody(cfg.secret, action, payload);
-  const res = await fetchImpl(cfg.url, {
-    method: 'POST',
-    // Crucial: text/plain avoids CORS OPTIONS preflight which Apps Script rejects.
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(body),
-    redirect: 'follow'
-  });
-  const text = await res.text();
+  // A request that never answers (Wi-Fi with no way out) must end: the upload queue runs one
+  // request at a time and would wait behind it forever.
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let res;
+  let text;
+  try {
+    res = await fetchImpl(cfg.url, {
+      method: 'POST',
+      // Crucial: text/plain avoids CORS OPTIONS preflight which Apps Script rejects.
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow',
+      signal: ctl.signal
+    });
+    text = await res.text();
+  } catch (err) {
+    if (ctl.signal.aborted) throw new Error(`連線逾時（${Math.round(timeoutMs / 1000)} 秒沒有回應）`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   let json;
   try {
     json = JSON.parse(text);

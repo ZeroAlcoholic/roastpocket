@@ -1,6 +1,6 @@
 # EL600 烘焙紀錄系統工作區
 
-> **目前進度（2026-12-17）**：**第一階段「Chrome 101 離線網頁版 PWA（`web/`）＋ Google Drive／試算表連動端點（`apps-script/`）」已實作完成並通過全套自動化與實機資料驗證。**
+> **目前進度（2026-12-18）**：**第一階段「Chrome 101 離線網頁版 PWA（`web/`）＋ Google Drive／試算表連動端點（`apps-script/`）」已實作完成並通過全套自動化與實機資料驗證。**
 > **後續保留（第二階段）**：原生 Android APK（`android/` 留存待命）、NAS 備份排程與進階擴充，待第一階段實烘回饋後決定。
 
 ---
@@ -13,6 +13,8 @@
    - 網址格式 `https://zeroalcoholic.github.io/roastpocket/<PAGE_SLUG>.html`；`PAGE_SLUG` 是 repo 的 Actions secret，不寫在 repo 裡。根目錄與其他路徑都是 404，不知道網址的人不會連上。
    - `main` 分支的 `web/` 一更新，GitHub Actions 先跑全部測試，通過才用 `tools/pages/build.mjs` 建站並部署（`.github/workflows/pages.yml`）。每次部署換新的離線快取，手機下次開啟就是新版。
    - 開過一次後可離線冷啟。
+   - 收場後自動上傳；離線時留在手機，下次開啟網頁或恢復連線時補傳。手機保留最近 20 場已上傳場次，更舊的已上傳場次自動從手機移除（Drive 上仍在）；未上傳的場次不會被移除。
+   - 烘到一半網頁被關掉或重新載入：再開啟會接續同一場，離開的時間在曲線上是缺口，鍋內時間照實際時間走。
    - 開發時可在電腦跑 `python -B web/dev_server.py 8600`，開 `http://127.0.0.1:8600/app.html`。
 3. **不接烘豆機先測**：手機 → 設定 →「開啟模擬訊號演練」→ 開場，跑一鍋模擬並上傳，確認 Drive 與試算表都有資料。
 
@@ -21,7 +23,7 @@
 ## 專案目錄結構
 
 ```text
-D:\Develop\coffee\
+roastpocket/
 ├── README.md                              # 本總覽與啟動入口
 ├── start-el600.cmd                        # Windows 一鍵啟動 EL600 Modbus TCP 閘道＋Artisan
 ├── EL600-Archive.cmd                      # Windows 離線歸檔工具入口
@@ -31,11 +33,12 @@ D:\Develop\coffee\
 │   ├── styles.css / sw.js / manifest.webmanifest
 │   ├── dev_server.py                      #   零依賴本機／區網測試伺服器
 │   ├── src/                               #   modbus, ch340, usb, roast, alog, storage, sync, app
+│   │                                      #   recovery（重新載入後接續時間軸）、outbox（上傳佇列與本機保留上限）
 │   │                                      #   detect（入豆/下豆/回溫點偵測，移植 Artisan）、profile（每鍋指標/WCRC）
 │   │                                      #   chart/roastview/livepanel/assist（曲線與機旁畫面）、ror、knobs（火力/風門）
 │   │                                      #   simulate（77 條曲線）、plant（虛擬烘豆機＋故障注入）、plausibility（讀值合理性）
 │   │                                      #   weather（入豆時室外溫濕度，Open-Meteo）
-│   └── tests/                             #   el600 / analysis / ui / faults / ambient 五組測試
+│   └── tests/                             #   *.test.mjs 全部都是部署閘（任何一個失敗就不部署）
 │
 ├── apps-script/                           # ★ 第一階段：個人 Google Drive ＋「最新豆」試算表專屬入口
 │   ├── Code.gs                            #   ping / test_write / catalog / upload（HMAC 驗證＋冪等去重）
@@ -61,7 +64,7 @@ D:\Develop\coffee\
 ## 本機回歸測試（專案根目錄執行）
 
 ```powershell
-node --test web/tests/el600.test.mjs web/tests/analysis.test.mjs web/tests/ui.test.mjs web/tests/faults.test.mjs web/tests/ambient.test.mjs
+node --test web/tests/*.test.mjs tools/pages/build.test.mjs   # 與部署閘相同
 node --test tools/fieldtest/core.test.js
 node tools/sim-report/build.mjs
 node prototypes/tests/test_architecture.mjs

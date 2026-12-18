@@ -254,7 +254,11 @@ export function computeProfile(samples, events, extra = {}) {
     };
   }
 
-  out.shape = analyzeShape(out.ror, tp ? tp.tMs : chargeMs, events.crackMs ?? null, endMs);
+  // First crack not tapped: the shape checks use the same estimate as the development numbers.
+  // Without a first-crack time they would be skipped and the summary would report a clean
+  // curve it never examined.
+  const shapeFcMs = events.crackMs ?? (out.fc ? chargeMs + out.fc.sec * 1000 : null);
+  out.shape = analyzeShape(out.ror, tp ? tp.tMs : chargeMs, shapeFcMs, endMs);
   out.peakRor = r1(out.shape.peakRor);
 
   // Weight loss and WCRC Roast Plan accuracy.

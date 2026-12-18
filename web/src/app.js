@@ -16,7 +16,6 @@ import {
   isAutoMark,
   nextCrackType
 } from './roast.js';
-import { buildAlog } from './alog.js';
 import { LiveAssist, loadPlan, savePlan } from './assist.js';
 import { PlausibilityGuard } from './plausibility.js';
 import { AmbientCache, loadLocation, saveLocation, parseLocation, formatAmbient } from './weather.js';
@@ -25,13 +24,15 @@ import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES } from './plant.
 import { LocalStore } from './storage.js';
 import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
 import { parseSetup, encodeSetup, validateConfig, makeSecret } from './setup.js';
+import { resumePoint } from './recovery.js';
+import { OutboxRunner } from './outbox.js';
+import { archiveSession, hasEnded } from './archive.js';
 import {
   loadSyncConfig,
   saveSyncConfig,
   loadCachedCatalog,
   saveCachedCatalog,
   postToBridge,
-  buildSessionPackage,
   formatSamplesCsv
 } from './sync.js';
 
@@ -211,6 +212,22 @@ function simRead() {
   return { status: r.status, raw257: r.raw257, tempC: r.tempC, rttMs: r.rttMs, reason: r.reason || '' };
 }
 
+// An adapter already allowed once reconnects by itself: at start (page reload mid-roast),
+// whenever it is plugged in again, and while a session reads 'no device'. No chooser, no tap.
+const RECONNECT_EVERY_SLOTS = 3;
+async function autoReconnect() {
+  if (simMode || !usb) return;
+  try {
+    if (await usb.tryAutoReconnect()) {
+      consecutiveFailSec = 0;
+      updateUsbPill();
+      setStatus('EL600 已自動重新連線');
+    }
+  } catch (err) {
+    setStatus(`自動重連失敗：${err.message}`);
+  }
+}
+
 // --- 1 Hz Monotonic Sampling Loop ---
 
 async function startSession() {
@@ -268,6 +285,7 @@ async function runSlot() {
     const curSlot = Math.floor((nowMono - activeSession.originMono) / 1000);
     if (curSlot > nextSlot) {
       // Mark skipped slots honestly as missed; never burst-poll.
+      const missedRows = [];
       for (let m = nextSlot; m < curSlot; m++) {
         const missedRow = {
           sessionId: activeSession.sessionId,
@@ -283,13 +301,18 @@ async function runSlot() {
         };
         samples.push(missedRow);
         assist.onSample(missedRow);
-        store.putSample(missedRow).catch((err) => setAlert(`讀值本機保存失敗：${err.message}`));
+        missedRows.push(missedRow);
       }
+      // One transaction for the whole gap (a reload can leave hundreds of rows).
+      store.putSamples(missedRows).catch((err) => setAlert(`讀值本機保存失敗：${err.message}`));
       nextSlot = curSlot;
     }
 
     const slot = nextSlot++;
     const res0 = simMode ? simRead() : await usb.queryOnce(400);
+    // A lost adapter that Chrome still allows (a transfer error without an unplug) fires no
+    // 'connect' event: ask for it again every few seconds instead of waiting for a tap.
+    if (res0.status === 'no_device' && slot % RECONNECT_EVERY_SLOTS === 0) autoReconnect();
     // Plausibility guard: CRC-valid but physically impossible readings become non-ok.
     const g = guard.check({ status: res0.status, tempC: res0.tempC, tMs: nowMono - activeSession.originMono });
     // The raw register value is kept (raw257) so the guard can be audited; tempC stays null.
@@ -481,88 +504,80 @@ function bindLongPress(button, type) {
   button.addEventListener('pointercancel', cancel);
 }
 
+// A session that was open when the page went away continues on its real timeline.
+function resumeSession(prev, prevSamples, prevEvents) {
+  const lastRow = prevSamples.length ? prevSamples[prevSamples.length - 1] : null;
+  const at = resumePoint({
+    startedUtc: prev.startedUtc,
+    lastSlot: lastRow ? lastRow.slot : -1,
+    lastTMs: lastRow ? lastRow.tMs : 0,
+    nowUtc: Date.now()
+  });
+  session = { ...prev, originMono: performance.now() - at.elapsedMs };
+  samples = prevSamples;
+  roast.replay(prevEvents);
+  assist.replaySamples(prevSamples);
+  if (prev.simulated) {
+    // A drill session must resume as a drill, never by reading USB.
+    simMode = true;
+    $('simBanner').classList.remove('hidden');
+    $('btnToggleSim').textContent = '關閉模擬訊號演練';
+  }
+  nextSlot = at.nextSlot;
+  savedSlot = lastRow ? lastRow.slot : -1;
+  $('startBar').classList.add('hidden');
+  $('controls').classList.remove('hidden');
+  setStatus(`已接續場次 · 中斷 ${fmtClock(at.gapSec)}`);
+  scheduleNextTick();
+}
+
 // --- Session Finalization & Google Drive Outbox Sync ---
 
 async function finalizeSession() {
   if (!session) return;
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-  const closingMeta = { ...session, closedUtc: Date.now(), state: 'closed' };
-  const closingSamples = samples.slice();
-  const closingEvents = roast.events.slice();
+  const closing = { store, meta: session, samples: samples.slice(), events: roast.events.slice() };
   session = null;
   releaseWakeLock();
-
-  const batches = extractBatches(closingEvents);
-  const alogMap = {};
-  for (const b of batches) {
-    const alog = buildAlog(b, closingSamples, closingMeta);
-    if (alog) {
-      const idx = String(b.batch).padStart(2, '0');
-      alogMap[`roast_${idx}.alog`] = alog;
-    }
-  }
-
-  try {
-    const pkg = await buildSessionPackage({
-      sessionMeta: closingMeta,
-      samples: closingSamples,
-      events: closingEvents,
-      batches,
-      alogMap
-    });
-    await store.enqueueOutbox(pkg);
-  } catch (err) {
-    // Readings and marks stay in the device database and the session stays open there:
-    // a reload resumes it, and 結束 can be held again.
-    setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理後再按結束）`);
-    return;
-  }
-
   $('controls').classList.add('hidden');
   $('startBar').classList.remove('hidden');
-  setStatus(`已封存 ${batches.length} 鍋，上傳中…`);
+  try {
+    const n = await archiveSession(closing);
+    setStatus(`已封存 ${n} 鍋，上傳中…`);
+  } catch (err) {
+    // Readings and marks (with the 結束 mark) stay in the device database and the session
+    // stays open there: the next start of the page builds the archive again.
+    setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理會再封存一次）`);
+    return;
+  }
   await renderOutbox();
-  await syncPendingOutbox();
+  // Not awaited: the upload can take minutes on a slow network and reports for itself.
+  syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
 }
+
+const outboxRunner = new OutboxRunner({
+  store,
+  upload: (item) => postToBridge(loadSyncConfig(), 'upload', item.payload)
+});
 
 async function syncPendingOutbox() {
   const cfg = loadSyncConfig();
-  const items = await store.listOutbox();
-  const pending = items.filter((i) => i.status !== 'synced');
-  updateOutboxBadge(pending.length);
-  if (!pending.length) return;
+  const pendingCount = (await store.listOutbox()).filter((i) => i.status !== 'synced').length;
+  updateOutboxBadge(pendingCount);
+  if (!pendingCount) return;
   if (!cfg.url || !cfg.secret) {
-    setStatus(`${pending.length} 場待上傳（未設定 Drive）`);
+    setStatus(`${pendingCount} 場待上傳（未設定 Drive）`);
     return;
   }
   if (!navigator.onLine) {
-    setStatus(`離線，${pending.length} 場待上傳`);
+    setStatus(`離線，${pendingCount} 場待上傳`);
     return;
   }
-
-  let okCount = 0;
-  for (const item of pending) {
-    try {
-      const res = await postToBridge(cfg, 'upload', item.payload);
-      await store.updateOutbox(item.sessionId, {
-        status: 'synced',
-        driveUrl: res.folder_url || '',
-        lastError: ''
-      });
-      okCount += 1;
-    } catch (err) {
-      await store.updateOutbox(item.sessionId, {
-        status: 'error',
-        lastError: err.message
-      });
-    }
-  }
+  const res = await outboxRunner.run();
+  // null: another run is already uploading; it reports for itself.
+  if (!res) return;
   await renderOutbox();
-  if (okCount === pending.length) {
-    setStatus(`已上傳 ${okCount} 場`);
-  } else {
-    setStatus(`已上傳 ${okCount}/${pending.length} 場`);
-  }
+  setStatus(res.ok === res.pending ? `已上傳 ${res.ok} 場` : `已上傳 ${res.ok}/${res.pending} 場：${res.failed[0]}`);
 }
 
 async function refreshCatalogSilent() {
@@ -636,7 +651,7 @@ function paintUi() {
 
   // Button states
   const active = !!session;
-  $('btnYellow').disabled = !active || !roast.live || roast.yellowMs !== null;
+  $('btnYellow').disabled = !active || !roast.live || roast.yellowMs !== null || roast.crackMs !== null;
   // One button for both cracks: 一爆 until first crack is marked, then 二爆.
   const crackType = nextCrackType(roast);
   $('btnCrack').disabled = !active || !roast.live || crackType === null;
@@ -863,20 +878,6 @@ async function boot() {
       setStatus(`USB 中斷：${reason}`);
     }
   });
-  // An adapter already allowed once reconnects by itself: at start (page reload mid-roast)
-  // and whenever it is plugged in again. No chooser, no tap.
-  const autoReconnect = async () => {
-    if (simMode) return;
-    try {
-      if (await usb.tryAutoReconnect()) {
-        consecutiveFailSec = 0;
-        updateUsbPill();
-        setStatus('EL600 已自動重新連線');
-      }
-    } catch (err) {
-      setStatus(`自動重連失敗：${err.message}`);
-    }
-  };
   if (navigator.usb) navigator.usb.addEventListener('connect', autoReconnect);
   autoReconnect();
 
@@ -1021,29 +1022,22 @@ async function boot() {
     syncPendingOutbox();
   });
 
-  // Recover an active session if the page reloaded unexpectedly.
-  const prev = await store.getActiveSession();
-  if (prev) {
+  // Sessions left open in the store, newest first. One that already has its 結束 mark is
+  // archived now (the archive failed, or the page closed first): nothing more can be
+  // recorded in it. One with no data is closed. The newest of the rest resumes.
+  for (const prev of await store.listActiveSessions()) {
     const prevSamples = await store.getSessionSamples(prev.sessionId);
     const prevEvents = await store.getSessionEvents(prev.sessionId);
-    if (prevSamples.length || prevEvents.length) {
-      const lastT = prevSamples.length ? prevSamples[prevSamples.length - 1].tMs : 0;
-      session = { ...prev, originMono: performance.now() - lastT };
-      samples = prevSamples;
-      roast.replay(prevEvents);
-      assist.replaySamples(prevSamples);
-      if (prev.simulated) {
-        // A drill session must resume as a drill, never by reading USB.
-        simMode = true;
-        $('simBanner').classList.remove('hidden');
-        $('btnToggleSim').textContent = '關閉模擬訊號演練';
+    if (!prevSamples.length && !prevEvents.length) {
+      await store.saveSessionMeta({ ...prev, state: 'closed' });
+    } else if (hasEnded(prevEvents)) {
+      try {
+        await archiveSession({ store, meta: prev, samples: prevSamples, events: prevEvents });
+      } catch (err) {
+        setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理會再封存一次）`);
       }
-      nextSlot = prevSamples.length ? prevSamples[prevSamples.length - 1].slot + 1 : 0;
-      savedSlot = nextSlot - 1;
-      $('startBar').classList.add('hidden');
-      $('controls').classList.remove('hidden');
-      setStatus(`已接續場次 · ${fmtClock(prevSamples.length)}`);
-      scheduleNextTick();
+    } else if (!session) {
+      resumeSession(prev, prevSamples, prevEvents);
     }
   }
 
@@ -1052,9 +1046,13 @@ async function boot() {
   applyTakenSetup(takenSetup);
   // Opening the link while the app is already open changes only the '#' part: no reload.
   window.addEventListener('hashchange', () => applyTakenSetup(takeSetupFromAddress()));
-  await refreshCatalogSilent();
   paintUi();
   drawCurve();
+  // Network work last and not awaited: a slow network must not hold the first paint.
+  // Sessions archived while offline upload here (no 'online' event fires when the app
+  // starts already online).
+  refreshCatalogSilent();
+  syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
 }
 
 boot().catch((err) => setAlert(`啟動失敗：${err.message}（重新整理再試）`));

@@ -142,7 +142,9 @@ export function buildAlog(batchInfo, allSamples, sessionMeta = {}) {
   }
 
   const utc = new Date(batchInfo.charge.utc_ms || Date.now());
-  const isoDate = utc.toISOString().slice(0, 10);
+  // Local date, like roastdate and roasttime (the UTC date is the day before until 08:00 in Taiwan).
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const isoDate = `${utc.getFullYear()}-${pad2(utc.getMonth() + 1)}-${pad2(utc.getDate())}`;
   const hhmmss = utc.toTimeString().slice(0, 8);
   const epoch = Math.floor(utc.getTime() / 1000);
   const tzOffset = -utc.getTimezoneOffset() * 60;

@@ -1,0 +1,262 @@
+// Reload recovery, the upload queue and reconnecting: the paths that only run when something
+// went wrong during a roast.
+// Fixed zone: the date test below needs a zone where the local and the UTC date differ.
+process.env.TZ = 'Asia/Taipei';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resumePoint, MAX_FILL_SEC } from '../src/recovery.js';
+import { pruneList, OutboxRunner, KEEP_SYNCED } from '../src/outbox.js';
+import { postToBridge } from '../src/sync.js';
+import { El600UsbClient } from '../src/usb.js';
+import { CH340_VENDOR_ID, CH340_PRODUCT_ID } from '../src/ch340.js';
+
+const T0 = Date.UTC(2026, 11, 18, 2, 0, 0);
+
+test('recovery: a reload keeps the real timeline, the time away becomes a gap', () => {
+  // Last reading at slot 599 (10:00 into the session); the page comes back 25 s later.
+  const at = resumePoint({ startedUtc: T0, lastSlot: 599, lastTMs: 599020, nowUtc: T0 + 625300 });
+  assert.equal(at.elapsedMs, 625300);
+  assert.equal(at.nextSlot, 600, 'the sampling loop fills 600..624 as missed');
+  assert.equal(at.gapSec, 25);
+});
+
+test('recovery: an immediate reload continues at the next slot with no gap', () => {
+  const at = resumePoint({ startedUtc: T0, lastSlot: 599, lastTMs: 599020, nowUtc: T0 + 600100 });
+  assert.equal(at.nextSlot, 600);
+  assert.equal(at.gapSec, 0);
+  assert.ok(at.elapsedMs >= 600020, 'never before the slot after the last stored one');
+});
+
+test('recovery: a wall clock set back never reuses a stored slot', () => {
+  const at = resumePoint({ startedUtc: T0, lastSlot: 599, lastTMs: 599020, nowUtc: T0 - 3600000 });
+  assert.equal(at.nextSlot, 600);
+  assert.equal(Math.floor(at.elapsedMs / 1000), 600);
+});
+
+test('recovery: away longer than the fill limit jumps to real time without filling', () => {
+  const away = (MAX_FILL_SEC + 100) * 1000;
+  const at = resumePoint({ startedUtc: T0, lastSlot: 599, lastTMs: 599020, nowUtc: T0 + 600000 + away });
+  assert.equal(at.nextSlot, Math.floor(at.elapsedMs / 1000), 'no missed rows are written');
+  assert.equal(at.gapSec, MAX_FILL_SEC + 100);
+  // One second under the limit still fills.
+  const near = resumePoint({ startedUtc: T0, lastSlot: 599, lastTMs: 599020, nowUtc: T0 + 600000 + MAX_FILL_SEC * 1000 });
+  assert.equal(near.nextSlot, 600);
+});
+
+test('recovery: a session with marks but no reading yet starts from the wall clock', () => {
+  const at = resumePoint({ startedUtc: T0, lastSlot: -1, lastTMs: 0, nowUtc: T0 + 4200 });
+  assert.equal(at.nextSlot, 0);
+  assert.equal(at.elapsedMs, 4200);
+});
+
+const item = (id, status, closedUtc) => ({ sessionId: id, status, closedUtc, payload: {} });
+
+test('outbox: only uploaded sessions beyond the newest N are removed', () => {
+  const items = [
+    item('old-pending', 'pending', 1), item('old-error', 'error', 2),
+    item('s3', 'synced', 3), item('s4', 'synced', 4), item('s5', 'synced', 5)
+  ];
+  assert.deepEqual(pruneList(items, 2), ['s3']);
+  assert.deepEqual(pruneList(items, 3), []);
+  assert.deepEqual(pruneList(items, 0), ['s5', 's4', 's3'], 'not-uploaded sessions stay at any age');
+  assert.ok(KEEP_SYNCED >= 10);
+});
+
+function fakeStore(items) {
+  const map = new Map(items.map((i) => [i.sessionId, { ...i }]));
+  return {
+    map,
+    deleted: [],
+    listOutbox: async () => [...map.values()],
+    updateOutbox: async (id, patch) => { map.set(id, { ...map.get(id), ...patch }); },
+    async deleteSession(id) { this.deleted.push(id); map.delete(id); }
+  };
+}
+
+test('outbox: a run uploads what is pending, keeps a failed one, then prunes', async () => {
+  const store = fakeStore([item('a', 'synced', 1), item('b', 'pending', 2), item('c', 'error', 3), item('d', 'pending', 4)]);
+  const sent = [];
+  const runner = new OutboxRunner({
+    store,
+    keep: 2,
+    upload: async (it) => {
+      sent.push(it.sessionId);
+      if (it.sessionId === 'd') throw new Error('quota');
+      return { folder_url: `drive/${it.sessionId}` };
+    }
+  });
+  const res = await runner.run();
+  assert.deepEqual(sent.sort(), ['b', 'c', 'd'], 'the uploaded one is not sent again');
+  assert.deepEqual({ pending: res.pending, ok: res.ok, pruned: res.pruned, failed: res.failed }, { pending: 3, ok: 2, pruned: 1, failed: ['quota'] });
+  assert.deepEqual(store.deleted, ['a'], 'oldest uploaded session beyond the limit');
+  assert.equal(store.map.get('d').status, 'error');
+  assert.equal(store.map.get('d').lastError, 'quota');
+  assert.equal(store.map.get('c').driveUrl, 'drive/c');
+});
+
+test('outbox: asked while a run is going, no second run starts; what was queued meanwhile still uploads', async () => {
+  const store = fakeStore([item('a', 'pending', 1)]);
+  let release;
+  const sent = [];
+  const runner = new OutboxRunner({ store, upload: (it) => { sent.push(it.sessionId); return new Promise((r) => { release = r; }); } });
+  const first = runner.run();
+  await new Promise((r) => setImmediate(r));
+  // A session is archived while 'a' is uploading, and its upload is asked for.
+  store.map.set('b', item('b', 'pending', 2));
+  assert.equal(await runner.run(), null);
+  assert.deepEqual(sent, ['a'], 'nothing is sent twice at the same time');
+  release({ folder_url: 'x' });
+  await new Promise((r) => setImmediate(r));
+  release({ folder_url: 'y' });
+  assert.equal((await first).ok, 2);
+  assert.deepEqual(sent, ['a', 'b']);
+  // The guard is released: a later run works again.
+  assert.equal((await runner.run()).pending, 0);
+});
+
+test('bridge: a request that never answers ends with a timeout, a quick one is untouched', async () => {
+  const cfg = { url: 'https://script.google.com/macros/s/mock/exec', secret: 'k'.repeat(40) };
+  const hang = (_url, init) => new Promise((_res, rej) => {
+    init.signal.addEventListener('abort', () => rej(new Error('aborted')));
+  });
+  await assert.rejects(() => postToBridge(cfg, 'ping', {}, hang, 30), /連線逾時/);
+  const quick = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, n: 1 }) });
+  assert.equal((await postToBridge(cfg, 'ping', {}, quick, 30)).n, 1);
+  // A failure that is not the timeout keeps its own message.
+  await assert.rejects(() => postToBridge(cfg, 'ping', {}, async () => { throw new Error('dns'); }, 30), /dns/);
+});
+
+test('usb: the connect button opens an allowed adapter without the chooser, else asks', async () => {
+  const ch340 = { vendorId: CH340_VENDOR_ID, productId: CH340_PRODUCT_ID, tag: 'allowed' };
+  const other = { vendorId: 0x1234, productId: 1 };
+  const picked = { vendorId: CH340_VENDOR_ID, productId: CH340_PRODUCT_ID, tag: 'picked' };
+  const had = Object.getOwnPropertyDescriptor(globalThis.navigator, 'usb');
+  const run = async (allowed, openFails) => {
+    let asked = 0;
+    Object.defineProperty(globalThis.navigator, 'usb', {
+      configurable: true,
+      value: {
+        addEventListener() {},
+        getDevices: async () => allowed,
+        requestDevice: async () => { asked += 1; return picked; }
+      }
+    });
+    const client = new El600UsbClient();
+    client._openDevice = async (d) => {
+      if (openFails && d.tag === 'allowed') throw new Error('stale');
+      return { opened: d.tag };
+    };
+    const info = await client.connectInteractive();
+    return { asked, opened: info.opened };
+  };
+  try {
+    assert.deepEqual(await run([other, ch340], false), { asked: 0, opened: 'allowed' });
+    assert.deepEqual(await run([other], false), { asked: 1, opened: 'picked' });
+    assert.deepEqual(await run([ch340], true), { asked: 1, opened: 'picked' });
+  } finally {
+    if (had) Object.defineProperty(globalThis.navigator, 'usb', had);
+    else delete globalThis.navigator.usb;
+  }
+});
+
+// --- Findings of the 2026-12-18 review ---
+import { simulateRoast, scenarioMatrix } from '../src/simulate.js';
+import { EventDetector } from '../src/detect.js';
+import { computeProfile } from '../src/profile.js';
+import { RoastStateMachine } from '../src/roast.js';
+import { buildAlog } from '../src/alog.js';
+
+test('summary: with first crack not tapped the curve shape is still examined', () => {
+  const sc = scenarioMatrix().find((s) => s.id.includes('crashflick'));
+  const sim = simulateRoast(sc);
+  const t = sim.truth;
+  const marked = computeProfile(sim.samples, { chargeMs: t.chargeSec * 1000, crackMs: t.fcSec * 1000, dropMs: t.dropSec * 1000 });
+  const untapped = computeProfile(sim.samples, { chargeMs: t.chargeSec * 1000, crackMs: null, dropMs: t.dropSec * 1000 });
+  assert.equal(marked.shape.crash.detected, true);
+  assert.notEqual(untapped.fc.source, 'marked');
+  assert.equal(untapped.shape.crash.detected || untapped.shape.flick.detected, true, 'a crash/flick roast is not reported as clean');
+  // The other side: a clean roast stays clean without the tap.
+  const clean = scenarioMatrix().find((s) => s.id.includes('classic'));
+  const cs = simulateRoast(clean);
+  const cp = computeProfile(cs.samples, { chargeMs: cs.truth.chargeSec * 1000, crackMs: null, dropMs: cs.truth.dropSec * 1000 });
+  assert.equal(cp.shape.crash.detected, false);
+  assert.equal(cp.shape.flick.detected, false);
+});
+
+test('turning point: knob notes before it is confirmed do not move it', () => {
+  const sc = scenarioMatrix().find((s) => s.id.includes('classic'));
+  const sim = simulateRoast(sc);
+  const chargeMs = Math.round(sim.truth.chargeSec * 1000);
+  const run = (syncEverySec) => {
+    const d = new EventDetector();
+    let tp = null;
+    for (const s of sim.samples) {
+      // Readings carry fractional ms, as on the phone.
+      d.push({ ...s, tMs: s.tMs + 0.37 });
+      const sec = (s.tMs - chargeMs) / 1000;
+      if (sec >= 0 && (sec < 1 || (syncEverySec && sec % syncEverySec < 1))) d.syncFromRoast({ live: true, chargeMs, crackMs: null, lastDropMs: null });
+      if (d.tp && !tp) tp = d.tp;
+    }
+    return tp;
+  };
+  const quiet = run(0);
+  const busy = run(2);
+  assert.ok(quiet, 'turning point found');
+  assert.ok(busy, 'turning point found with knob notes');
+  assert.equal(busy.tMs, quiet.tMs);
+});
+
+test('marks: yellowing is refused after first crack, accepted before it', () => {
+  const at = (ms) => ({ pressMs: ms, confirmMs: ms, utcMs: 0 });
+  const late = new RoastStateMachine();
+  late.record('charge', { pressMs: 0, confirmMs: 1000, utcMs: 0 });
+  assert.ok(late.record('crack', at(500000)));
+  assert.equal(late.record('yellow', at(520000)), null);
+  const early = new RoastStateMachine();
+  early.record('charge', { pressMs: 0, confirmMs: 1000, utcMs: 0 });
+  assert.ok(early.record('yellow', at(300000)));
+  assert.ok(early.record('crack', at(500000)));
+});
+
+test('alog: roastisodate is the local date of the charge', () => {
+  const sim = simulateRoast(scenarioMatrix()[0]);
+  const t = sim.truth;
+  const utcMs = Date.UTC(2026, 11, 17, 17, 30, 0); // 01:30 on the 18th in Taiwan, still the 17th in UTC
+  const ev = (event, sec) => ({ event, press_ms: sec * 1000, utc_ms: utcMs, note: '' });
+  const alog = buildAlog({ batch: 1, beanName: 'x', inG: 400, charge: ev('charge', t.chargeSec), crack: ev('crack', t.fcSec), drop: ev('drop', t.dropSec), adjustments: [], startKnobs: null }, sim.samples, { sessionId: 'S' });
+  assert.match(alog, /'roastisodate': '2026-12-18'/);
+});
+
+test('outbox: a failed upload is not retried in the same run, even when asked again', async () => {
+  const store = fakeStore([item('a', 'pending', 1)]);
+  let calls = 0;
+  let fail;
+  const runner = new OutboxRunner({ store, upload: () => { calls += 1; return new Promise((_r, rej) => { fail = rej; }); } });
+  const first = runner.run();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(await runner.run(), null);
+  fail(new Error('offline'));
+  assert.deepEqual((await first).failed, ['offline']);
+  assert.equal(calls, 1);
+});
+
+test('archive: a session with its end mark is queued and closed; a failure leaves it open', async () => {
+  const { archiveSession, hasEnded, closedMeta } = await import('../src/archive.js');
+  const sim = simulateRoast(scenarioMatrix()[0]);
+  const t = sim.truth;
+  const r = new RoastStateMachine();
+  const hold = (type, sec) => r.record(type, { pressMs: sec * 1000, confirmMs: sec * 1000 + 1000, utcMs: 1700000000000 + sec * 1000 });
+  hold('charge', t.chargeSec);
+  hold('drop', t.dropSec);
+  assert.equal(hasEnded(r.events), false);
+  hold('end', t.dropSec + 30);
+  assert.equal(hasEnded(r.events), true);
+  const meta = { sessionId: 'S_ARCH', startedUtc: 1700000000000, state: 'active' };
+  assert.equal(closedMeta(meta, r.events, 5).closedUtc, 1700000000000 + (t.dropSec + 30) * 1000, 'closed when 結束 was held');
+  const queued = [];
+  const n = await archiveSession({ store: { enqueueOutbox: async (pkg) => { queued.push(pkg); } }, meta, samples: sim.samples.map((s, i) => ({ ...s, slot: i })), events: r.events });
+  assert.equal(n, 1);
+  assert.equal(queued[0].sessionMeta.state, 'closed');
+  assert.ok(queued[0].payload.files['roast_01.alog']);
+  await assert.rejects(() => archiveSession({ store: { enqueueOutbox: async () => { throw new Error('quota'); } }, meta, samples: sim.samples, events: r.events }), /quota/);
+});

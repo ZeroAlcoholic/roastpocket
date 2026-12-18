@@ -144,6 +144,8 @@ export class EventDetector {
   reset() {
     this.temps = [];
     this.times = [];
+    this.syncedChargeMs = null;
+    this.syncedChargeIdx = -1;
     this.chargeIdx = -1;
     this.dropIdx = -1;
     this.fcMs = null;
@@ -168,9 +170,16 @@ export class EventDetector {
   // r: { live, chargeMs, crackMs, lastDropMs }
   syncFromRoast(r) {
     if (r.live && r.chargeMs !== null) {
-      if (this.chargeIdx < 0 || this.times[this.chargeIdx] !== r.chargeMs) {
+      // Compared with the charge time last aligned to, not with a reading's time: readings
+      // carry fractional ms and never equal the mark, and aligning again on every mark
+      // (each knob note) would restart the turning-point search.
+      // The index is compared too: the detector may have dropped the charge and found
+      // another one by itself since.
+      if (this.chargeIdx < 0 || this.syncedChargeMs !== r.chargeMs || this.chargeIdx !== this.syncedChargeIdx) {
         const keepTp = this.tp;
         this.setCharge(r.chargeMs);
+        this.syncedChargeMs = r.chargeMs;
+        this.syncedChargeIdx = this.chargeIdx;
         if (keepTp && keepTp.tMs > r.chargeMs) this.tp = keepTp;
       }
       this.fcMs = r.crackMs;

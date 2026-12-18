@@ -149,7 +149,9 @@ export class RoastStateMachine {
     }
     if (type === 'charge' || type === 'end') return !this.live;
     if (type === 'drop') return this.live;
-    if (type === 'yellow') return this.live && this.yellowMs === null;
+    // Yellowing comes before first crack; marked after it, the drying phase would run past
+    // first crack and the phase shares would add up to more than the roast.
+    if (type === 'yellow') return this.live && this.yellowMs === null && this.crackMs === null;
     if (type === 'crack') return this.live && this.crackMs === null;
     // Second crack only after first crack (the same button records both, in that order).
     if (type === 'crack2') return this.live && this.crackMs !== null && this.crack2Ms === null && confirmMs - this.crackMs >= CRACK2_MIN_GAP_MS;

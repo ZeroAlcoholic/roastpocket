@@ -54,6 +54,12 @@ export class El600UsbClient {
     if (!El600UsbClient.isSupported()) {
       throw new Error('此瀏覽器不支援 WebUSB，請使用 Chrome 101+');
     }
+    // An adapter Chrome still allows opens without the chooser. If it will not open (a stale
+    // entry), the chooser follows.
+    try {
+      const info = await this._openPermitted();
+      if (info) return info;
+    } catch (_err) {}
     const dev = await navigator.usb.requestDevice({
       filters: [{ vendorId: CH340_VENDOR_ID, productId: CH340_PRODUCT_ID }]
     });
@@ -62,11 +68,15 @@ export class El600UsbClient {
 
   async tryAutoReconnect() {
     if (!El600UsbClient.isSupported() || this.connected || this.connecting) return false;
+    return !!(await this._openPermitted());
+  }
+
+  // Opens the adapter Chrome already allows. null: there is none, or a connect was already
+  // in progress (it reports for itself).
+  async _openPermitted() {
     const devices = await navigator.usb.getDevices();
     const match = devices.find((d) => d.vendorId === CH340_VENDOR_ID && d.productId === CH340_PRODUCT_ID);
-    if (!match) return false;
-    // null: a connect was already in progress (it reports for itself).
-    return !!(await this._openDevice(match));
+    return match ? this._openDevice(match) : null;
   }
 
   async _openDevice(dev) {

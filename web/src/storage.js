@@ -81,17 +81,23 @@ export class LocalStore {
     });
   }
 
-  async getActiveSession() {
+  // Sessions not yet closed, newest first.
+  async listActiveSessions() {
     const all = await reqPromise(
       this.db.transaction(['sessions'], 'readonly').objectStore('sessions').getAll()
     );
-    const active = all.filter((s) => s.state === 'active').sort((a, b) => b.startedUtc - a.startedUtc);
-    return active[0] || null;
+    return all.filter((s) => s.state === 'active').sort((a, b) => b.startedUtc - a.startedUtc);
   }
 
   async putSample(sample) {
     return txRun(this.db, ['samples'], 'readwrite', (tx) => {
       tx.objectStore('samples').put(sample);
+    });
+  }
+
+  async putSamples(rows) {
+    return txRun(this.db, ['samples'], 'readwrite', (tx) => {
+      for (const row of rows) tx.objectStore('samples').put(row);
     });
   }
 
@@ -127,6 +133,17 @@ export class LocalStore {
       this.db.transaction(['outbox'], 'readonly').objectStore('outbox').getAll()
     );
     return rows.sort((a, b) => (b.closedUtc || 0) - (a.closedUtc || 0));
+  }
+
+  // Everything the phone holds for one session, in one transaction (all of it or none).
+  async deleteSession(sessionId) {
+    const rows = IDBKeyRange.bound([sessionId, -Infinity], [sessionId, Infinity]);
+    return txRun(this.db, ['outbox', 'sessions', 'samples', 'events'], 'readwrite', (tx) => {
+      tx.objectStore('outbox').delete(sessionId);
+      tx.objectStore('sessions').delete(sessionId);
+      tx.objectStore('samples').delete(rows);
+      tx.objectStore('events').delete(rows);
+    });
   }
 
   async updateOutbox(sessionId, patch) {
