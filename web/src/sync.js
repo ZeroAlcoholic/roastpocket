@@ -140,14 +140,15 @@ export async function postToBridge(cfg, action, payload = {}, fetchImpl = global
 }
 
 export function formatSamplesCsv(samples) {
-  const lines = ['seq,elapsed_ms,wall_utc,status,raw257,temp_c,rtt_ms,battery_pct,powered'];
+  // New columns are only ever added at the end.
+  const lines = ['seq,elapsed_ms,wall_utc,status,raw257,temp_c,rtt_ms,battery_pct,powered,tries'];
   for (const s of samples) {
     const raw = s.status === 'ok' && s.raw257 !== null ? s.raw257 : '';
     const tc = s.status === 'ok' && s.tempC !== null ? s.tempC.toFixed(1) : '';
     const rtt = s.rttMs !== null && s.rttMs !== undefined ? s.rttMs : '';
     const bat = s.batteryPct !== null && s.batteryPct !== undefined ? s.batteryPct : '';
     const pwr = s.powered ? 1 : 0;
-    lines.push(`${s.slot},${Math.round(s.tMs)},${s.wallUtc || ''},${s.status},${raw},${tc},${rtt},${bat},${pwr}`);
+    lines.push(`${s.slot},${Math.round(s.tMs)},${s.wallUtc || ''},${s.status},${raw},${tc},${rtt},${bat},${pwr},${s.tries || ''}`);
   }
   return lines.join('\n') + '\n';
 }

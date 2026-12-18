@@ -113,7 +113,7 @@ export class KnobBar {
     this.pick.innerHTML = `
       <div class="kp-head"><span class="kp-lbl">${k.label}</span><b class="kp-val">${v === null ? '–' : v}</b><button type="button" class="kp-x" aria-label="關閉">✕</button></div>
       <input class="kp-range" type="range" min="${k.min}" max="${k.max}" step="${k.step}" value="${v === null ? (k.band ? k.band[0] : 50) : v}" aria-label="${k.label}">
-      <div class="kp-chips">${k.presets.map((p) => `<button type="button" data-v="${p}" class="${p === v ? 'on' : ''}${p === k.min ? ' end' : ''}${p === k.max ? ' end' : ''}">${p === k.min ? '關' : p === k.max ? '全開' : p}</button>`).join('')}</div>`;
+      <div class="kp-chips" style="--cols:${Math.ceil(k.presets.length / 2)}">${k.presets.map((p) => `<button type="button" data-v="${p}" class="${p === v ? 'on' : ''}${p === k.min ? ' end' : ''}${p === k.max ? ' end' : ''}">${p === k.min ? '關' : p === k.max ? '全開' : p}</button>`).join('')}</div>`;
     this.pick.classList.remove('hidden');
     const range = this.pick.querySelector('.kp-range');
     // While the thumb is held nothing is recorded (a pause mid-drag is not a setting);

@@ -251,3 +251,62 @@ test('chart: event labels never cover the bean-temperature curve or an event dot
     }
   }
 });
+
+test('chart: temperature range follows the data in 25 °C steps and holds still during a roast', async () => {
+  const { btRange } = await import('../src/roastview.js');
+  assert.deepEqual(btRange([]), {}, 'no data: the chart keeps its default range');
+  assert.deepEqual(btRange([201]), { btMin: 175, btMax: 225 }, 'preheat: at least 50 °C around one value');
+  assert.deepEqual(btRange([88, 100, 200, 208]), { btMin: 75, btMax: 225 });
+  // A roast between 85 and 215 °C keeps one range from charge to drop (100 and 200 always count).
+  const a = btRange([100, 200, 199, 150]);
+  const b = btRange([100, 200, 199, 92, 140, 215]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(btRange([100, 200, 232]), { btMin: 75, btMax: 250 }, 'a darker roast widens it');
+});
+
+test('chart: a short chart (compact) gives the label rows to the curve and still fits every label', () => {
+  const sc = scenarioMatrix()[10];
+  for (const cut of [200, 420, 600]) {
+    const model = modelAt(sc, cut, { knobs: [{ tMs: 60000, kind: 'heat', value: 80 }, { tMs: 200000, kind: 'air', value: 40 }] });
+    const full = buildScene(model, { w: 334, h: 190, fontPx: 11 });
+    const compact = buildScene(model, { w: 334, h: 190, fontPx: 11, compact: true });
+    const dataH = (s) => s.panels.bt.dataH;
+    assert.ok(dataH(compact) > dataH(full) * 1.5, `cut ${cut}: curve height ${dataH(full).toFixed(0)} -> ${dataH(compact).toFixed(0)} px`);
+    assert.equal(boxes(compact, 'knob').length, 0, 'no knob lane text when compact');
+    assert.equal(boxes(compact, 'axis').filter((b) => /豆溫|升溫率/.test(b.t)).length, 0, 'no panel titles when compact');
+    assert.ok(boxes(full, 'knob').length > 0 && boxes(full, 'axis').some((b) => /豆溫/.test(b.t)), 'both are there when not compact');
+    const ev = boxes(compact, 'event');
+    assert.ok(ev.length >= 1, 'event labels drawn');
+    for (const b of ev) assert.ok(b.x0 >= 0 && b.x1 <= 334, `event label inside the canvas: ${b.t}`);
+    for (let i = 0; i < ev.length; i++) for (let j = i + 1; j < ev.length; j++) {
+      assert.ok(!overlap(ev[i], ev[j]), `labels apart: ${ev[i].t} / ${ev[j].t}`);
+    }
+  }
+});
+
+test('chart: the forecast line keeps its slope when it leaves the panel; target label stays clear of event labels', () => {
+  const sc = scenarioMatrix()[10];
+  const base = modelAt(sc, 600);
+  const proj = { fromSec: 600, fromC: 210, toSec: 720, toC: 240 };
+  const scene = buildScene({ ...base, btMin: 75, btMax: 225, endSec: 780, projection: proj }, { w: 334, h: 190, fontPx: 11, compact: true });
+  const line = scene.items.find((i) => i.role === 'projection');
+  const [[xa, ya], [xb, yb]] = line.pts;
+  // Slope in px of the full forecast, from the scene's own scales.
+  const full = buildScene({ ...base, btMin: 75, btMax: 300, endSec: 780, projection: proj }, { w: 334, h: 190, fontPx: 11, compact: true }).items.find((i) => i.role === 'projection');
+  assert.ok(xb < scene.xOf(720) - 1, 'cut short of its end time, not flattened');
+  assert.ok(Math.abs((xb - xa) / (full.pts[1][0] - full.pts[0][0]) - 0.5) < 0.02, 'ends where it meets 225 °C (half way to 240)');
+  assert.ok(yb < ya, 'still rising');
+  // Inside the range the line is whole.
+  const whole = buildScene({ ...base, btMin: 75, btMax: 250, endSec: 780, projection: proj }, { w: 334, h: 190, fontPx: 11, compact: true }).items.find((i) => i.role === 'projection');
+  assert.ok(Math.abs(whole.pts[1][0] - scene.xOf(720)) < 0.5);
+
+  for (const compact of [true, false]) {
+    for (const cut of [200, 420, 600]) {
+      const m = { ...modelAt(sc, cut), btMin: 75, btMax: 225, targets: [{ panel: 'bt', value: 212, label: '目標下豆' }] };
+      const sn = buildScene(m, { w: 334, h: compact ? 170 : 300, fontPx: 11, compact });
+      const tg = boxes(sn, 'target');
+      assert.equal(tg.length, 1);
+      for (const e of boxes(sn, 'event')) assert.ok(!overlap(tg[0], e), `compact ${compact} cut ${cut}: ${tg[0].t} / ${e.t}`);
+    }
+  }
+});

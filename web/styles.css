@@ -2,7 +2,11 @@
    Order: tokens > base > components > portrait layout > landscape layout > motion.
    Each selector is defined once per layout; a layout block only holds what differs there.
    Landscape (phone on the stand) is the primary layout: curve left, live rail right.
-   Portrait must fit 360 x 640 CSS px during a roast without scrolling. */
+   The page never scrolls: it fills the visible viewport and the chart takes whatever height
+   is left. Fixed heights were budgeted for the full 360 x 640 panel before, but a browser tab
+   on the phone shows about 360 x 512 (portrait) or 592 x 280 (landscape) after the status
+   bar, the address bar and the navigation keys, and the action buttons fell off the screen.
+   Heights use 100 %, not 100vh: on Android 100vh is the viewport with the address bar hidden. */
 
 /* ---------- Tokens ---------- */
 :root {
@@ -32,8 +36,12 @@
 /* ---------- Base ---------- */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
+  height: 100%;
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  /* No pull-to-refresh: a downward drag must never reload the page mid-roast. */
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--text);
   font: 15px/1.4 system-ui, "Segoe UI", "Microsoft JhengHei", sans-serif;
@@ -45,14 +53,14 @@ html, body {
 
 #app {
   max-width: 680px;
+  height: 100%;
   margin: 0 auto;
-  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 6px 8px 10px;
+  padding: 6px 8px;
   gap: 6px;
 }
-.stage { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.stage { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
 
 /* ---------- Top bar ---------- */
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -70,7 +78,7 @@ html, body {
 .save[data-level="warn"]::before { background: var(--st-warn); }
 
 .btn-sm {
-  min-height: 36px;
+  min-height: 40px;
   padding: 5px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -83,6 +91,8 @@ html, body {
 }
 .btn-sm.primary { background: var(--teal); border-color: #278868; }
 .btn-sm:disabled { opacity: 0.4; cursor: default; }
+.btn-sm.icon { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.btn-sm.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .badge { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 999px; background: #c86420; color: #fff; font-size: 11px; }
 
 .drill-bar { display: flex; gap: 4px; align-items: center; }
@@ -98,7 +108,7 @@ body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { di
 /* The alert floats over the chart's time axis: it never pushes the buttons off screen and
    never hides the event labels at the top of the curve. */
 #alertBanner {
-  position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 6;
+  position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 10;
   padding: 4px 10px; font-size: 13px; line-height: 1.3;
   /* Up to two lines: an error's cause sits at the end of the message. */
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -112,7 +122,7 @@ body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { di
   grid-template-columns: 1.25fr 1fr;
   grid-template-areas: "bt m" "coach coach";
   gap: 2px 8px;
-  padding: 6px 10px;
+  padding: 4px 10px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -142,19 +152,15 @@ body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { di
 .sw.bt { background: var(--bt); }
 .sw.ror { background: var(--ror); }
 
-/* ---------- Flow stepper ---------- */
-.flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
-.flow li { min-height: 36px; padding: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; text-align: center; line-height: 1.15; color: var(--mute); }
-.flow .st-name { display: block; font-size: 13px; font-weight: 700; }
-.flow .st-time { display: block; min-height: 13px; font-size: 11px; font-variant-numeric: tabular-nums; }
-.flow li.done { color: var(--text); border-color: #2e5a47; }
-.flow li.next { color: var(--text); border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
-.flow li.next .st-name::before { content: '› '; color: var(--gold); }
-.flow li.done .st-name::before { content: '✓ '; color: var(--green); }
+/* The flow stepper is not shown: the chart labels carry the times and the highlighted
+   button names the next step; the row cost a fifth of the chart on a phone. */
+.flow { display: none; }
 
 /* ---------- Chart ---------- */
-.chart-box { position: relative; overflow: hidden; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-#curveCanvas { display: block; width: 100%; height: clamp(200px, 34vh, 430px); touch-action: none; }
+/* The chart takes the height the other rows leave. The canvas is positioned, not in flow:
+   its pixel size must never push the box (a canvas has an intrinsic size). */
+.chart-box { position: relative; flex: 1; min-height: 96px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+#curveCanvas { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 8px); touch-action: none; }
 .head-pulse { position: absolute; left: 4px; top: 4px; width: 0; height: 0; pointer-events: none; }
 .head-pulse::after { content: ''; position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--bt); opacity: 0; animation: breathe 1s ease-out infinite; }
 .head-pulse.stale::after { animation: none; opacity: 0.9; border-color: var(--mute); border-style: dotted; }
@@ -171,8 +177,8 @@ body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { di
 .pb-seg.dev { background: #6a4126; }
 .pb-seg.todo { background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, 0.08) 5px 7px); }
 .pb-target { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--text); transition: left 700ms var(--ease); }
-.pb-eta-s { display: none; flex: none; font-size: 12px; font-weight: 700; color: #cfe7da; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pb-eta { margin-top: 2px; font-size: 12px; color: #cfe7da; text-align: center; font-variant-numeric: tabular-nums; }
+.pb-eta-s { flex: none; font-size: 12px; font-weight: 700; color: #cfe7da; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pb-eta { display: none; }
 .bean { width: 18px; height: 24px; flex: none; }
 .bean ellipse { fill: rgb(118, 140, 92); transition: fill 900ms linear; }
 
@@ -194,9 +200,9 @@ body.roasting .bean-bar { display: none; }
 
 /* ---------- Knob bar (mechanical heat / air knobs, recorded by hand) ---------- */
 .knob-bar { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.knob { min-width: 0; display: grid; grid-template-columns: auto 40px minmax(0, 1fr) 40px; align-items: center; gap: 4px; padding: 3px 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.knob { min-width: 0; display: grid; grid-template-columns: auto 44px minmax(0, 1fr) 44px; align-items: center; gap: 4px; padding: 3px 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .k-lbl { padding-left: 2px; font-size: 12px; color: var(--mute); font-weight: 700; }
-.knob button { min-height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; font-weight: 800; cursor: pointer; }
+.knob button { min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; font-weight: 800; cursor: pointer; }
 .knob button:disabled { opacity: 0.35; }
 .k-step { font-size: 20px; line-height: 1; }
 .k-val { position: relative; padding: 0 0 7px; font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -213,28 +219,37 @@ body.roasting .bean-bar { display: none; }
 .kp-head { display: flex; align-items: center; gap: 8px; }
 .kp-lbl { font-size: 13px; color: var(--mute); font-weight: 700; }
 .kp-val { min-width: 2.2em; font-size: 26px; color: var(--gold); font-variant-numeric: tabular-nums; }
-.kp-x { margin-left: auto; width: 40px; min-height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; }
-.kp-range { width: 100%; height: 32px; margin: 0; accent-color: var(--gold); }
-.kp-chips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
-.kp-chips button { min-height: 44px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.kp-x { margin-left: auto; width: 48px; min-height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; }
+.kp-range { width: 100%; height: 40px; margin: 0; accent-color: var(--gold); }
+/* Two rows of presets: one row of eight left 37 px (portrait) or 25 px (landscape) per value. */
+.kp-chips { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 6px; }
+.kp-chips button { min-height: 48px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font: inherit; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .kp-chips button.end { background: #1b2f27; color: #ffe09e; font-size: 14px; }
 .kp-chips button.on { background: var(--teal); border-color: var(--green); color: var(--text); }
 
 /* ---------- Action buttons ---------- */
+/* Only the marks that can be made now are on screen: before charge 撤回 / 結束 / 入豆, during a
+   roast 轉黃 / 一爆 / 撤回 / 下豆. One row instead of two (half the buttons were always
+   disabled), and the main mark sits in the same place, under the right thumb, in both states. */
 .start-bar { display: flex; }
-.controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.controls { display: grid; grid-template-columns: 0.8fr 1fr 1.6fr; gap: 6px; }
+body.roasting .controls { grid-template-columns: 1fr 1fr 0.8fr 1.4fr; }
+body.roasting #btnCharge, body.roasting #btnEnd { display: none; }
+body:not(.roasting) #btnYellow, body:not(.roasting) #btnCrack, body:not(.roasting) #btnDrop { display: none; }
 #btnYellow { order: 1; } #btnCrack { order: 2; } #btnUndo { order: 3; }
-#btnCharge { order: 4; } #btnDrop { order: 5; } #btnEnd { order: 6; }
+#btnEnd { order: 4; } #btnCharge { order: 5; } #btnDrop { order: 6; }
 .act-btn {
   position: relative;
-  min-height: 54px;
-  padding: 6px 4px;
+  min-height: 58px;
+  padding: 4px;
+  overflow: hidden;
   border: 2px solid transparent;
   border-radius: 12px;
   color: #fff;
   font: inherit;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 800;
+  line-height: 1.15;
   cursor: pointer;
 }
 .act-btn.full { width: 100%; }
@@ -243,13 +258,20 @@ body.roasting .bean-bar { display: none; }
 .act-btn.slate { background: var(--slate); border-color: #365954; }
 .act-btn.rust { background: var(--rust); border-color: #c86432; }
 .act-btn.danger { background: var(--danger); border-color: #b53838; }
-.act-btn.holding { outline: 3px solid var(--gold); filter: brightness(1.18); }
+#btnUndo, #btnEnd { font-size: 15px; }
+/* Long-press marks: a small hint under the name, and a bar that fills while the finger is down
+   (full = let go). */
+.act-btn.hold::after { content: '長按'; display: block; font-size: 11px; font-weight: 600; opacity: 0.75; }
+.act-btn.hold.holding::after { content: ''; display: none; }
+.act-btn.hold::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: rgba(255, 255, 255, 0.22); transform: scaleX(0); transform-origin: left; }
+.act-btn.hold.holding::before { transform: scaleX(1); transition: transform 900ms linear; }
+.act-btn.holding { outline: 3px solid var(--gold); }
 .act-btn.next:not(:disabled) { box-shadow: 0 0 0 3px var(--gold); }
 .act-btn:disabled { opacity: 0.34; cursor: default; }
 #btnStartSession { font-size: 18px; letter-spacing: 2px; }
 
-/* ---------- Detection suggestion (floats over the controls) ---------- */
-.suggest { position: fixed; left: 8px; right: 8px; bottom: 132px; z-index: 30; max-width: 664px; margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: #3a2c08; border: 2px solid var(--st-warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
+/* ---------- Detection suggestion (over the chart, above the alert line) ---------- */
+.suggest { position: absolute; left: 6px; right: 6px; bottom: 40px; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: #3a2c08; border: 2px solid var(--st-warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
 .suggest .sg-text { flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
 .suggest .sg-text b { font-size: 17px; color: #ffe3a3; }
 .suggest .sg-text span { font-size: 13px; color: #f3dcaa; font-variant-numeric: tabular-nums; }
@@ -258,7 +280,9 @@ body.roasting .bean-bar { display: none; }
 .suggest .sg-no { background: var(--slate); font-size: 14px; }
 
 /* ---------- Batch summary ---------- */
-.summary { padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+/* The summary takes the chart's place (the chart only shows the idle minutes after a drop),
+   so every button stays reachable: 撤回 for a wrong drop, 入豆 for the next batch. */
+.summary { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 8; overflow: auto; padding: 8px 10px; background: var(--panel); border-radius: 10px; }
 .summary h3 { margin: 0 0 6px; font-size: 16px; }
 .sum-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
@@ -315,63 +339,78 @@ body.roasting .bean-bar { display: none; }
 .outbox-item { display: flex; flex-direction: column; gap: 5px; padding: 8px; border-radius: 8px; background: #07120e; border: 1px solid var(--line); }
 .outbox-item a { color: #6aa9ff; }
 
-/* ---------- Portrait (360 x 640): one screen during a roast ---------- */
+/* ---------- Portrait ---------- */
 @media (orientation: portrait) {
-  #curveCanvas { height: clamp(190px, 31vh, 430px); }
-  .bt-val { font-size: clamp(38px, 11vw, 54px); }
-  .knob button { min-height: 38px; }
+  .bt-val { font-size: clamp(38px, 12vw, 56px); }
+  /* During a roast the coach line's numbers are in the phase bar. */
   body.roasting #coachBar { display: none; }
-  /* Between batches the coach line already names the next step. */
-  body:not(.roasting) #flowSteps { display: none; }
-  /* The summary is a bottom sheet over the controls. */
-  .summary { position: fixed; left: 6px; right: 6px; bottom: 6px; z-index: 25; max-height: 62vh; overflow: auto; box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.6); }
+}
+/* A short portrait viewport (browser tab with the address bar): the hero gives rows back. */
+@media (orientation: portrait) and (max-height: 540px) {
+  .bt-val { font-size: 40px; }
+  .m-val { font-size: 20px; }
+  .coach { margin-top: 2px; padding: 2px 6px; }
+  .act-btn { min-height: 54px; }
 }
 
 /* ---------- Landscape (primary, on the stand): curve left, live rail right ---------- */
 @media (orientation: landscape) and (max-height: 520px) {
-  /* Rail budget at 336 px: hero, phase, knobs, 3 control rows. */
-  #app { max-width: none; height: 100vh; padding: 4px 6px; gap: 4px; }
+  :root { --rail: clamp(264px, 44vw, 300px); }
+  #app { max-width: none; padding: 4px 6px; gap: 4px; }
   .topbar { flex-wrap: nowrap; }
-  .topbar .btn-sm { min-height: 30px; padding: 2px 8px; }
+  .topbar .btn-sm { min-height: 38px; padding: 2px 8px; }
+  .topbar .btn-sm.icon { width: 40px; padding: 0; }
   #simBanner { display: none; }
+  /* Rail rows: numbers, then phase bar (roasting) or bean choice (before charge) in the same
+     row, knobs, and the buttons take what is left. */
   .stage {
     display: grid;
-    min-height: 0;
-    flex: 1;
-    grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr);
-    grid-template-rows: auto auto auto auto 1fr;
-    grid-template-areas: "chart hero" "chart phase" "chart bean" "chart knob" "chart ctrl";
+    grid-template-columns: minmax(0, 1fr) var(--rail);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas: "chart hero" "chart mid" "chart knob" "chart ctrl";
     gap: 4px 8px;
   }
-  .chart-box { grid-area: chart; display: flex; }
-  #curveCanvas { height: 100%; min-height: 0; }
+  .chart-box { grid-area: chart; }
   .hero { grid-area: hero; grid-template-areas: "bt m"; padding: 2px 8px; }
-  .hero .coach, .flow { display: none; }
+  .hero .coach { display: none; }
   .bt-label, .bt-sub { font-size: 11px; }
   .bt-val { font-size: 34px; }
   .m-label { font-size: 10.5px; line-height: 1.15; }
-  .m-val { font-size: 20px; }
-  /* One row: the short ETA sits beside the track (the full line would cost a row). */
-  .phasebar { grid-area: phase; padding: 2px 6px; }
-  .pb-eta { display: none; }
-  .pb-eta-s { display: block; }
-  .bean-bar { grid-area: bean; }
+  .m-val { font-size: 19px; }
+  .phasebar { grid-area: mid; padding: 2px 6px; }
+  .bean-bar { grid-area: mid; }
+  .bean-bar select, .bean-bar input[type="number"] { min-height: 38px; padding: 2px 8px; }
   .knob-bar { grid-area: knob; }
-  /* Narrow rail: the 火/風 label moves into the value box's corner. */
-  /* The picker anchors to its own knob here (the rail is too short to hang it off the bar). */
-  .knob { position: relative; grid-template-columns: 30px minmax(0, 1fr) 30px; padding: 2px 3px; gap: 3px; }
-  .k-lbl { position: absolute; left: 37px; top: 3px; z-index: 1; padding: 0; font-size: 10px; pointer-events: none; }
-  .knob button { min-height: 32px; font-size: 18px; }
-  .k-val { font-size: 17px; padding-left: 8px; }
-  .start-bar, .controls { grid-area: ctrl; align-self: end; }
-  .controls { grid-template-columns: repeat(2, 1fr); gap: 4px; }
-  #btnCharge { order: 1; } #btnDrop { order: 2; } #btnYellow { order: 3; } #btnCrack { order: 4; } #btnUndo { order: 5; } #btnEnd { order: 6; }
-  .act-btn { min-height: 40px; font-size: 14px; }
-  .suggest { left: auto; right: 8px; width: min(420px, 60vw); bottom: 12px; }
-  .summary { position: fixed; left: 6px; top: 40px; bottom: 6px; z-index: 25; width: 60vw; overflow: auto; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
-  /* Over the chart's top-left corner instead of the top bar. */
+  /* Narrow rail: no room beside the value, so the 火/風 label sits above the number inside
+     the value box (the box is centred in the knob: equal − and ＋ columns). */
+  .knob { position: relative; grid-template-columns: 38px minmax(0, 1fr) 38px; padding: 2px 3px; gap: 3px; }
+  .k-lbl { position: absolute; left: 50%; top: 5px; z-index: 1; transform: translateX(-50%); padding: 0; font-size: 10px; line-height: 1; pointer-events: none; }
+  .knob button { min-height: 42px; font-size: 18px; }
+  .k-val { font-size: 17px; padding: 12px 0 7px; }
+  /* The picker covers the rail (hanging it off the knob bar would run off the top). */
+  .k-pick { position: fixed; left: auto; right: 6px; top: 4px; bottom: 4px; width: var(--rail); align-content: space-between; }
+  .start-bar, .controls { grid-area: ctrl; align-self: stretch; min-height: 0; }
+  .start-bar .act-btn { align-self: end; }
+  /* Two by two; before charge 入豆 takes the whole first row. */
+  .controls { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(40px, 64px); align-content: end; gap: 4px; }
+  body.roasting .controls { grid-template-columns: 1fr 1fr; }
+  #btnCharge { order: 1; grid-column: 1 / -1; } #btnUndo { order: 3; } #btnEnd { order: 4; }
+  #btnYellow { order: 1; } #btnCrack { order: 2; } #btnDrop { order: 4; }
+  .act-btn { min-height: 40px; font-size: 16px; }
+  .act-btn.hold::after { display: inline; margin-left: 6px; }
+  .suggest { bottom: 34px; }
   /* In the top bar's free middle, never over the chart legend or the curve. */
   .status-msg { top: 7px; max-width: 44vw; padding: 3px 9px; font-size: 12px; }
+}
+/* Landscape in a browser tab (address bar showing): the rail has no room for two rows of
+   buttons, so they go in one row, as in portrait. */
+@media (orientation: landscape) and (max-height: 310px) {
+  .controls { grid-template-columns: 0.8fr 1fr 1.5fr; grid-auto-rows: minmax(48px, 66px); }
+  body.roasting .controls { grid-template-columns: 1fr 1fr 0.9fr 1.1fr; }
+  #btnCharge { order: 5; grid-column: auto; }
+  #btnUndo { order: 3; }
+  .act-btn { padding: 2px; }
+  .act-btn.hold::after { display: none; }
 }
 
 /* ---------- Motion: only on state changes, never on numbers ---------- */

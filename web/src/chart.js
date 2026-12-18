@@ -60,11 +60,17 @@ export function buildScene(model, size) {
   const W = size.w;
   const H = size.h;
   const fs = size.fontPx || 12;
-  const pad = { l: Math.round(fs * 3.0), r: Math.round(fs * 0.8), t: Math.round(fs * 1.7), b: Math.round(fs * 1.9) };
-  const gapPx = Math.round(fs * 1.1);
+  // Compact (a short chart, e.g. a phone held upright): everything that only repeats what the
+  // screen shows elsewhere gives its rows to the curves. Out go the panel titles (the big
+  // numbers carry the same swatches), the knob lane (the knob bar shows the settings; the
+  // ticks stay), the phase names (the phase bar) and the second label row.
+  const compact = !!size.compact;
+  const pad = { l: Math.round(fs * 3.0), r: Math.round(fs * 0.8), t: Math.round(fs * (compact ? 0.3 : 1.7)), b: Math.round(fs * (compact ? 1.5 : 1.9)) };
+  const gapPx = Math.round(fs * (compact ? 0.5 : 1.1));
   const plotW = W - pad.l - pad.r;
   // Knob lane: two thin rows (heat, air) under the RoR panel for the mechanical knob settings.
-  const laneH = model.knobs ? Math.round(fs * 2.3) : 0;
+  const laneH = model.knobs && !compact ? Math.round(fs * 2.3) : 0;
+  const labelRowsH = fs * (compact ? 1.35 : 2.5);
   const plotH = H - pad.t - pad.b - gapPx - laneH;
   const btH = Math.round(plotH * 0.64);
   const rorH = plotH - btH;
@@ -86,7 +92,7 @@ export function buildScene(model, size) {
   // The two event-label rows own the top of the BT panel; temperatures are drawn below them,
   // so a label can never hide the curve. (A fixed temperature headroom did not work: on a
   // short portrait panel the rows reached down to 215 °C, where second crack happens.)
-  const btDataTop = btTop + Math.round(fs * 2.5);
+  const btDataTop = btTop + Math.round(labelRowsH);
   const btDataH = btTop + btH - btDataTop;
   const yBt = (t) => btTop + btH - ((Math.max(btMin, Math.min(btMax, t)) - btMin) / (btMax - btMin)) * btDataH;
   let rMin = 0;
@@ -113,7 +119,7 @@ export function buildScene(model, size) {
     const name = `${PHASE_NAMES[k]} ${ph.label || ''}`.trim();
     const size = fs * 0.92;
     const tw = textWidth(name, size);
-    if (xOf(b) - xOf(a) > tw + 6) {
+    if (!compact && xOf(b) - xOf(a) > tw + 6) {
       // Bottom of the band first, then a row under the event labels; a label that would sit
       // on the curve or on an event dot is dropped (the phase bar carries the same numbers).
       const lx = xOf(a) + 4;
@@ -127,7 +133,11 @@ export function buildScene(model, size) {
   });
 
   // --- grid + axes (recessive, solid) ---
-  for (const t of [100, 150, 200, 250].filter((v) => v > btMin && v <= btMax)) {
+  // Temperature grid: the finest step whose lines keep a label's height apart.
+  const btStep = [10, 25, 50, 100].find((st) => (st / (btMax - btMin)) * btDataH >= fs * 1.7) || 100;
+  const btTicks = [];
+  for (let t = Math.ceil((btMin + 1e-9) / btStep) * btStep; t <= btMax; t += btStep) if (t > btMin) btTicks.push(t);
+  for (const t of btTicks) {
     items.push({ kind: 'line', layer: 1, pts: [[pad.l, yBt(t)], [W - pad.r, yBt(t)]], color: THEME.grid, width: 1 });
     items.push({ kind: 'text', layer: 1, role: 'axis', x: pad.l - 5, y: yBt(t) + fs * 0.35, text: `${t}°`, size: fs * 0.9, color: THEME.axis, align: 'right' });
   }
@@ -136,8 +146,10 @@ export function buildScene(model, size) {
     items.push({ kind: 'line', layer: 1, pts: [[pad.l, yRor(r)], [W - pad.r, yRor(r)]], color: r === 0 ? THEME.axis : THEME.grid, width: 1 });
     items.push({ kind: 'text', layer: 1, role: 'axis', x: pad.l - 5, y: yRor(r) + fs * 0.35, text: `${r}`, size: fs * 0.9, color: THEME.axis, align: 'right' });
   }
-  items.push({ kind: 'text', layer: 1, role: 'axis', x: pad.l + 2, y: fs * 1.15, text: '豆溫 °C', size: fs * 0.85, color: THEME.textMute, align: 'left', swatch: THEME.bt });
-  items.push({ kind: 'text', layer: 1, role: 'axis', x: pad.l + 2, y: rorTop - 3, text: '升溫率 °C/分', size: fs * 0.85, color: THEME.textMute, align: 'left', swatch: THEME.ror });
+  if (!compact) {
+    items.push({ kind: 'text', layer: 1, role: 'axis', x: pad.l + 2, y: fs * 1.15, text: '豆溫 °C', size: fs * 0.85, color: THEME.textMute, align: 'left', swatch: THEME.bt });
+    items.push({ kind: 'text', layer: 1, role: 'axis', x: pad.l + 2, y: rorTop - 3, text: '升溫率 °C/分', size: fs * 0.85, color: THEME.textMute, align: 'left', swatch: THEME.ror });
+  }
   // Tick step: the smallest of 30 s / 1 / 2 / 5 min whose labels keep an 8 px gap.
   const labW = textWidth('00:00', fs * 0.9) + 8;
   const xStep = [30, 60, 120, 300, 600].find((st) => (st / (x1 - x0)) * plotW >= labW) || 600;
@@ -158,7 +170,9 @@ export function buildScene(model, size) {
     items.push({ kind: 'line', layer: 2, pts: [[pad.l, y], [W - pad.r, y]], color: THEME.textMute, width: 1.5, dash: [6, 4] });
     // Label sits a third of the way in: the curve is far below a drop target there and the
     // projection line (which ends at the right edge) never crosses it.
-    items.push({ kind: 'text', layer: 3, role: 'target', x: pad.l + plotW * 0.3, y: y - 4, text: `${tg.label} ${tg.value}°`, size: fs * 0.85, color: THEME.textMute, align: 'left' });
+    // Near the top of the panel the event labels own the rows above the line: write below it.
+    const below = tg.panel !== 'ror' && y - fs < btDataTop;
+    items.push({ kind: 'text', layer: 3, role: 'target', x: pad.l + plotW * 0.3, y: below ? y + fs * 0.95 : y - 4, text: `${tg.label} ${tg.value}°`, size: fs * 0.85, color: THEME.textMute, align: 'left' });
   }
 
   // --- polylines (broken at gaps) ---
@@ -182,7 +196,17 @@ export function buildScene(model, size) {
   poly((S.ror || []).map((p) => ({ s: sec(p.tMs), v: p.ror })), yRor, THEME.ror, 2, 4);
   if (S.projection) {
     const pr = S.projection;
-    items.push({ kind: 'line', layer: 4, pts: [[xOf(pr.fromSec), yBt(pr.fromC)], [xOf(Math.min(x1, pr.toSec)), yBt(pr.toC)]], color: THEME.bt, width: 1.5, dash: [3, 4] });
+    // Cut the line where it leaves the panel (right edge or temperature range) instead of
+    // clamping its end point: a clamped end would draw a slope the forecast does not have.
+    let k = 1;
+    if (pr.toSec > x1) k = Math.min(k, (x1 - pr.fromSec) / (pr.toSec - pr.fromSec));
+    if (pr.toC > btMax) k = Math.min(k, (btMax - pr.fromC) / (pr.toC - pr.fromC));
+    if (pr.toC < btMin) k = Math.min(k, (btMin - pr.fromC) / (pr.toC - pr.fromC));
+    if (k > 0) {
+      const endSec = pr.fromSec + (pr.toSec - pr.fromSec) * k;
+      const endC = pr.fromC + (pr.toC - pr.fromC) * k;
+      items.push({ kind: 'line', layer: 4, role: 'projection', pts: [[xOf(pr.fromSec), yBt(pr.fromC)], [xOf(endSec), yBt(endC)]], color: THEME.bt, width: 1.5, dash: [3, 4] });
+    }
   }
 
   // --- reference label at its curve end ---
@@ -194,22 +218,27 @@ export function buildScene(model, size) {
   }
 
   // --- event rules + collision-free label rows above the BT panel ---
-  const labelRows = [[], []];
-  // Two label rows inside the top of the BT panel (above any real roast temperature).
+  // Label rows inside the top of the BT panel (above any real roast temperature): two, or
+  // one when compact. With one row the marks nearest to the decision at hand get it first
+  // (first crack, then yellowing, the turning point); 入豆 is always at 0:00 and is left out.
+  const labelRows = compact ? [[]] : [[], []];
   const rowY = [btTop + fs * 1.05, btTop + fs * 2.2];
-  for (const ev of [...(S.events || [])].sort((a, b) => a.tMs - b.tMs)) {
+  const RANK = { fc: 0, sc: 1, drop: 2, dryEnd: 3, tp: 4, charge: 5 };
+  const byTime = [...(S.events || [])].sort((a, b) => a.tMs - b.tMs);
+  const order = compact ? [...byTime].sort((a, b) => (a.pending ? -1 : RANK[a.key] ?? 9) - (b.pending ? -1 : RANK[b.key] ?? 9)) : byTime;
+  for (const ev of order) {
     const s = sec(ev.tMs);
     if (s < x0 || s > x1) continue;
     const x = xOf(s);
     const color = ev.pending ? THEME.pending : THEME.textMute;
-    items.push({ kind: 'line', layer: 2, pts: [[x, btTop + fs * 2.5], [x, rorTop + rorH]], color, width: 1, dash: ev.pending ? [2, 3] : null });
+    items.push({ kind: 'line', layer: 2, pts: [[x, btTop + labelRowsH], [x, rorTop + rorH]], color, width: 1, dash: ev.pending ? [2, 3] : null });
     if (typeof ev.tempC === 'number') {
       items.push({ kind: 'dot', layer: 5, x, y: yBt(ev.tempC), r: 4, fill: ev.pending ? THEME.surface : THEME.text, stroke: ev.pending ? THEME.pending : THEME.surface, strokeW: 2 });
     }
     const size = fs * 0.88;
     const tw = textWidth(ev.label, size);
     let lx = Math.max(pad.l, Math.min(W - pad.r - tw, x - tw / 2));
-    let placed = false;
+    let placed = compact && ev.key === 'charge' && !ev.pending;
     for (let r = 0; r < labelRows.length && !placed; r++) {
       const row = labelRows[r];
       const clash = row.some((b) => lx < b.x1 + 6 && lx + tw > b.x0 - 6);
@@ -226,7 +255,13 @@ export function buildScene(model, size) {
 
   // --- knob lane: '火4' / '風3' at each change; a later label that would collide is dropped
   // (the tick still marks the change, the batch summary lists every value) ---
-  if (S.knobs && S.knobs.length) {
+  if (S.knobs && S.knobs.length && compact) {
+    for (const k of S.knobs) {
+      const s2 = sec(k.tMs);
+      if (s2 < x0 || s2 > x1) continue;
+      items.push({ kind: 'line', layer: 2, pts: [[xOf(s2), rorTop + rorH - fs * 0.5], [xOf(s2), rorTop + rorH]], color: THEME.textMute, width: 1.5 });
+    }
+  } else if (S.knobs && S.knobs.length) {
     const rows = { heat: [], air: [] };
     const rowY2 = { heat: laneTop + fs * 0.95, air: laneTop + fs * 2.05 };
     const size = fs * 0.82;
@@ -305,7 +340,7 @@ export function buildScene(model, size) {
   }
 
   items.sort((a, b) => a.layer - b.layer);
-  return { w: W, h: H, items, head, panels: { bt: { top: btTop, h: btH }, ror: { top: rorTop, h: rorH }, left: pad.l, right: W - pad.r }, xOf, secAtX: (x) => x0 + ((x - pad.l) / plotW) * (x1 - x0) };
+  return { w: W, h: H, items, head, panels: { bt: { top: btTop, h: btH, dataH: btDataH }, ror: { top: rorTop, h: rorH }, left: pad.l, right: W - pad.r }, xOf, secAtX: (x) => x0 + ((x - pad.l) / plotW) * (x1 - x0) };
 }
 
 export function paintCanvas(ctx, scene, dpr = 1) {

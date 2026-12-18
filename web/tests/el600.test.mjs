@@ -113,11 +113,21 @@ test('30s OLS RoR matches real 2026-12-16 Xperia X R2 data and resets strictly o
     assert.ok(Math.abs(actual - expRor) < 0.01, `at ${sec}s got ${actual.toFixed(3)}, expected ${expRor}`);
   }
 
-  // Inject a 1s disconnect gap -> RoR must immediately return null and never cross-gap interpolate.
-  const withGap = samples.slice(0, 60);
-  withGap.push({ slot: 60, tMs: 60030, status: 'no_device', raw257: null, tempC: null });
-  for (let i = 61; i < 85; i++) withGap.push(samples[i]);
-  assert.equal(computeOlsRor(withGap, 30000), null);
+  // One missing reading: the slope carries on over the readings that exist (nothing is filled in).
+  const oneMissing = samples.slice(0, 60);
+  oneMissing.push({ slot: 60, tMs: 60030, status: 'no_device', raw257: null, tempC: null });
+  assert.equal(computeOlsRor(oneMissing, 30000), null, 'no value while the newest reading is missing');
+  for (let i = 61; i < 85; i++) oneMissing.push(samples[i]);
+  const full = computeOlsRor(samples.slice(0, 85), 30000);
+  assert.ok(Math.abs(computeOlsRor(oneMissing, 30000) - full) < 0.15, 'one missing reading barely moves the slope');
+
+  // A 5 s hole restarts the window: no slope until 30 s of readings exist again.
+  const hole = samples.slice(0, 60);
+  for (let i = 60; i < 65; i++) hole.push({ slot: i, tMs: i * 1000 + 30, status: 'no_device', raw257: null, tempC: null });
+  for (let i = 65; i < 85; i++) hole.push(samples[i]);
+  assert.equal(computeOlsRor(hole, 30000), null);
+  for (let i = 85; i < 96; i++) hole.push(samples[i]);
+  assert.ok(computeOlsRor(hole, 30000) !== null, 'back once the window is full again');
 });
 
 test('RoastStateMachine enforces long-press press_ms, undo window, TP and DTR math', () => {

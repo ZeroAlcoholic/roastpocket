@@ -21,6 +21,20 @@ export async function awaitReply({ getBytes, getLastRxAt, isDisconnected, deadli
   return { bytes: finalBytes, lastRxAt: getLastRxAt(), disconnected: isDisconnected() };
 }
 
+// One reading per second, two chances to get it. A reply lost to electrical noise (no answer,
+// or a frame that fails its check) is asked for again inside the same second: the first try
+// may use 400 ms and a healthy answer takes about 30 ms, so a second try still fits.
+// 'no device', a Modbus exception and a busy line are not retried: asking again cannot help.
+// read(timeoutMs) resolves to a queryOnce() result. Returns it with tries: 1 | 2.
+const RETRY_STATUSES = new Set(['timeout', 'bad']);
+export async function readWithRetry(read, { firstMs = 400, retryMs = 300, pauseMs = 30, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const first = await read(firstMs);
+  if (!RETRY_STATUSES.has(first.status)) return { ...first, tries: 1 };
+  // Let a late or broken frame finish arriving; the next query clears it.
+  await sleep(pauseMs);
+  return { ...(await read(retryMs)), tries: 2 };
+}
+
 export class El600UsbClient {
   constructor({ onStatus, onDisconnect } = {}) {
     this.onStatus = onStatus || (() => {});

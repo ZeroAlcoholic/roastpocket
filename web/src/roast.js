@@ -1,5 +1,5 @@
 // Pure coffee-roasting domain logic:
-// - 30s Ordinary Least Squares (OLS) RoR, strictly reset on any gap
+// - 30s Ordinary Least Squares (OLS) RoR, restarted by a hole longer than ROR_MAX_GAP_MS
 // - Auto Turning Point annotation (display only, never mutates roast state)
 // - Post-first-crack live Development Time, DTR%, and target drop ETA
 // - Strict human-only roast state machine (long-press records press_ms)
@@ -11,8 +11,14 @@ export const DEBOUNCE_MS = 450;
 // first crack is a double tap, not a second crack.
 export const CRACK2_MIN_GAP_MS = 20000;
 
-// Compute Ordinary Least Squares slope (°C/min) over the trailing continuous valid window.
-// Any non-ok sample breaks continuity; never interpolates across gaps.
+// One or two missing readings (a retried poll that still failed, a rejected spike) do not
+// stop the slope: a least-squares fit over time needs no evenly spaced points, and nothing is
+// filled in. A longer hole restarts the window, because the slope would then describe time
+// nobody measured.
+export const ROR_MAX_GAP_MS = 3500;
+
+// Ordinary Least Squares slope (°C/min) over the trailing window of valid readings.
+// Null until the window spans minSpanMs, and whenever the newest reading is not valid.
 export function computeOlsRor(samples, windowMs = 30000, minSpanMs = 28500) {
   if (!samples || samples.length < 2) return null;
   const last = samples[samples.length - 1];
@@ -22,10 +28,9 @@ export function computeOlsRor(samples, windowMs = 30000, minSpanMs = 28500) {
   const pts = [];
   for (let i = samples.length - 1; i >= 0; i--) {
     const s = samples[i];
-    if (s.status !== 'ok' || typeof s.tempC !== 'number') break;
     if (s.tMs < cutoff) break;
-    // Detect skipped slot discontinuity (> 1.8 s between consecutive stored points)
-    if (pts.length > 0 && (pts[pts.length - 1].tMs - s.tMs) > 1800) break;
+    if (s.status !== 'ok' || typeof s.tempC !== 'number') continue;
+    if (pts.length > 0 && (pts[pts.length - 1].tMs - s.tMs) > ROR_MAX_GAP_MS) break;
     pts.push(s);
   }
   if (pts.length < 2) return null;

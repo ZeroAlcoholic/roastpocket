@@ -31,6 +31,7 @@
       <div class="top-right">
         <span id="savedText" class="meta save" data-level="idle"></span>
         <span id="batText" class="meta">--%</span>
+        <button id="btnFull" class="btn-sm icon hidden" type="button" aria-label="全螢幕"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         <button id="btnSettings" class="btn-sm" type="button">設定<span id="outboxBadge" class="badge hidden">0</span></button>
       </div>
     </header>
@@ -57,14 +58,14 @@
         <div class="coach" id="coachBar">連 EL600 後開場</div>
       </section>
 
-      <div id="suggestBar" class="suggest hidden" role="alert"></div>
-
       <ol id="flowSteps" class="flow" aria-label="烘焙流程"></ol>
 
       <section class="chart-box">
         <div id="alertBanner" class="banner err hidden" role="alert"></div>
         <canvas id="curveCanvas" aria-label="豆溫與升溫率曲線（按住可查看數值）"></canvas>
         <span id="headPulse" class="head-pulse hidden" aria-hidden="true"></span>
+        <div id="suggestBar" class="suggest hidden" role="alert"></div>
+        <section id="summaryCard" class="summary hidden" aria-live="polite"></section>
       </section>
 
       <div id="phaseBar" class="phasebar hidden" aria-label="階段比例"></div>
@@ -86,13 +87,11 @@
       <section id="controls" class="controls hidden">
         <button id="btnYellow" class="act-btn slate" type="button">轉黃</button>
         <button id="btnCrack" class="act-btn teal" type="button">一爆</button>
-        <button id="btnCharge" class="act-btn green hold" type="button">已入豆 · 長按</button>
-        <button id="btnDrop" class="act-btn rust hold" type="button">已下豆 · 長按</button>
+        <button id="btnCharge" class="act-btn green hold" type="button" aria-label="入豆（長按）">入豆</button>
+        <button id="btnDrop" class="act-btn rust hold" type="button" aria-label="下豆（長按）">下豆</button>
         <button id="btnUndo" class="act-btn slate" type="button">撤回</button>
-        <button id="btnEnd" class="act-btn danger hold" type="button" aria-label="結束場次（長按）">結束 · 長按</button>
+        <button id="btnEnd" class="act-btn danger hold" type="button" aria-label="結束場次（長按）">結束</button>
       </section>
-
-      <section id="summaryCard" class="summary hidden" aria-live="polite"></section>
 
       <div id="statusLog" class="status-msg">就緒</div>
     </main>

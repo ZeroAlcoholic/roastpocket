@@ -13,6 +13,8 @@ import { knobMarks } from './knobs.js';
 
 const PLAN_KEY = 'el600.plan';
 const SUGGEST_TTL_MS = 90000;
+// A chart shorter than this drops its repeated labels (see buildScene: compact).
+const COMPACT_BELOW_PX = 230;
 
 export function loadPlan() {
   try {
@@ -139,6 +141,9 @@ export class LiveAssist {
     const nowMs = this.d.nowMs();
     const charged = r.live && r.chargeMs !== null;
     document.body.classList.toggle('roasting', charged);
+    // The summary covers the chart. A roast that is live again (charge, or a drop taken back)
+    // needs the chart, so the summary of the batch before goes.
+    if (charged) this.d.$('summaryCard').classList.add('hidden');
 
     // Slice to the visible span before computing RoR: O(window), not O(session).
     const winFrom = charged ? r.chargeMs - 60000 : nowMs - 240000;
@@ -180,7 +185,7 @@ export class LiveAssist {
       knobs: knobMarks(r.events),
       cursorSec: this.cursorSec
     });
-    this.scene = buildScene(model, { w: cw, h: ch, fontPx: cw < 420 ? 11 : 12 });
+    this.scene = buildScene(model, { w: cw, h: ch, fontPx: cw < 420 ? 11 : 12, compact: ch < COMPACT_BELOW_PX });
     paintCanvas(canvas.getContext('2d'), this.scene, dpr);
     // Live head: a CSS ring over the newest point breathes while readings arrive and goes
     // still when the latest reading is older than 2.5 s (stale data must look different).

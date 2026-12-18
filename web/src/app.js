@@ -4,7 +4,7 @@
 // - Long-press 900 ms records press-down timestamp (press_ms), slide-out cancels
 // - IndexedDB durability: 'strict' + automatic offline outbox upload to Google Apps Script
 
-import { El600UsbClient } from './usb.js';
+import { El600UsbClient, readWithRetry } from './usb.js';
 import {
   HOLD_MS,
   UNDO_WINDOW_MS,
@@ -113,6 +113,16 @@ async function acquireWakeLock() {
   } catch (_e) {}
 }
 
+// Full screen hides the status bar, the address bar and the navigation keys: on the phone
+// that is a quarter more height for the curve. Asked for when 開場 is tapped (a tap is
+// required), and by the corner button at any time. Refused or unsupported: the layout fits
+// without it.
+function enterFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || !el.requestFullscreen) return;
+  el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
+
 function releaseWakeLock() {
   if (wakeLock) {
     wakeLock.release().catch(() => {});
@@ -215,6 +225,7 @@ function simRead() {
 // An adapter already allowed once reconnects by itself: at start (page reload mid-roast),
 // whenever it is plugged in again, and while a session reads 'no device'. No chooser, no tap.
 const RECONNECT_EVERY_SLOTS = 3;
+const HOLD_LAST_MS = 5000;
 async function autoReconnect() {
   if (simMode || !usb) return;
   try {
@@ -262,6 +273,7 @@ async function startSession() {
     setAlert(`本機儲存初始化失敗：${err.message}`);
   }
   await acquireWakeLock();
+  enterFullscreen();
   $('startBar').classList.add('hidden');
   $('controls').classList.remove('hidden');
   setStatus('場次開始');
@@ -309,7 +321,7 @@ async function runSlot() {
     }
 
     const slot = nextSlot++;
-    const res0 = simMode ? simRead() : await usb.queryOnce(400);
+    const res0 = simMode ? simRead() : await readWithRetry((ms) => usb.queryOnce(ms));
     // A lost adapter that Chrome still allows (a transfer error without an unplug) fires no
     // 'connect' event: ask for it again every few seconds instead of waiting for a tap.
     if (res0.status === 'no_device' && slot % RECONNECT_EVERY_SLOTS === 0) autoReconnect();
@@ -335,6 +347,7 @@ async function runSlot() {
       raw257: res.status === 'ok' || res.status === 'spike' || res.status === 'range' ? res.raw257 : null,
       tempC: res.status === 'ok' ? res.tempC : null,
       rttMs: res.rttMs,
+      tries: res.tries || 1,
       batteryPct: bat.pct,
       powered: bat.powered
     };
@@ -470,10 +483,10 @@ function bindLongPress(button, type) {
     button.setPointerCapture(e.pointerId);
     downMono = performance.now();
     button.classList.add('holding');
-    button.textContent = '按住不放…';
+    button.textContent = '按住…';
     readyTimer = setTimeout(() => {
       if (downMono >= 0) {
-        button.textContent = '放開即確認';
+        button.textContent = '放開';
         vibrate(25);
       }
     }, HOLD_MS);
@@ -615,7 +628,12 @@ function paintUi() {
   const latest = samples.length ? samples[samples.length - 1] : null;
   const latestOk = !!(latest && latest.status === 'ok');
   const btEl = $('btVal');
-  btEl.innerHTML = `${latestOk ? latest.tempC.toFixed(1) : '---.-'}<span class="unit">°C</span>`;
+  // A reading missed for a moment keeps the last number on screen, dimmed (the line under it
+  // says how old it is); only a longer silence blanks it. A blank that flashes for one
+  // second reads as a fault and hides a temperature that is still right to the degree.
+  const heldC = !latestOk && latest && lastOkSample && latest.tMs - lastOkSample.tMs <= HOLD_LAST_MS ? lastOkSample.tempC : null;
+  const shownC = latestOk ? latest.tempC : heldC;
+  btEl.innerHTML = `${shownC !== null ? shownC.toFixed(1) : '---.-'}<span class="unit">°C</span>`;
   btEl.classList.toggle('stale', !latestOk);
   const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
   $('btSub').textContent = heroSubline({
@@ -907,6 +925,15 @@ async function boot() {
   $('btnDrillCharge').onclick = () => { if (drill) { drill.plant.charge(selectedBean().inG || 400); setStatus('演練：已倒入豆'); } };
   $('btnDrillDrop').onclick = () => { if (drill) { drill.plant.drop(); setStatus('演練：已倒出豆'); } };
 
+  if (document.documentElement.requestFullscreen) {
+    $('btnFull').classList.remove('hidden');
+    $('btnFull').onclick = () => {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else enterFullscreen();
+    };
+  }
+  // The chart is drawn once a second; a turned phone or a changed bar must not wait for it.
+  window.addEventListener('resize', () => drawCurve());
   $('btnSettings').onclick = openDrawer;
   $('btnCloseDrawer').onclick = closeDrawer;
   $('drawerBackdrop').onclick = closeDrawer;

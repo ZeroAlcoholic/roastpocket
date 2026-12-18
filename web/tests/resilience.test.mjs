@@ -260,3 +260,73 @@ test('archive: a session with its end mark is queued and closed; a failure leave
   assert.ok(queued[0].payload.files['roast_01.alog']);
   await assert.rejects(() => archiveSession({ store: { enqueueOutbox: async () => { throw new Error('quota'); } }, meta, samples: sim.samples, events: r.events }), /quota/);
 });
+
+test('sensor read: a lost or broken reply is asked for once more in the same second', async () => {
+  const { readWithRetry } = await import('../src/usb.js');
+  const ok = { status: 'ok', tempC: 180.2, raw257: 1802 };
+  const run = async (replies) => {
+    const asked = [];
+    const res = await readWithRetry(async (ms) => { asked.push(ms); return replies[asked.length - 1]; }, { sleep: async () => {} });
+    return { status: res.status, tries: res.tries, asked };
+  };
+  assert.deepEqual(await run([ok]), { status: 'ok', tries: 1, asked: [400] });
+  assert.deepEqual(await run([{ status: 'timeout' }, ok]), { status: 'ok', tries: 2, asked: [400, 300] });
+  assert.deepEqual(await run([{ status: 'bad' }, ok]), { status: 'ok', tries: 2, asked: [400, 300] });
+  assert.deepEqual(await run([{ status: 'timeout' }, { status: 'bad' }]), { status: 'bad', tries: 2, asked: [400, 300] });
+  // Asking again cannot help here, and both tries together must stay inside the one-second slot.
+  for (const status of ['no_device', 'exception', 'missed', 'write_fail']) {
+    assert.deepEqual(await run([{ status }, ok]), { status, tries: 1, asked: [400] });
+  }
+  assert.ok(400 + 30 + 300 < 1000);
+});
+
+test('rate of rise: the series and the live value agree with scattered single misses', async () => {
+  const { olsRorSeries } = await import('../src/ror.js');
+  const { computeOlsRor } = await import('../src/roast.js');
+  const sim = simulateRoast(scenarioMatrix()[10]);
+  const samples = sim.samples.map((s, i) => (i % 17 === 5 || i % 53 === 9 ? { ...s, status: 'timeout', tempC: null } : s));
+  const ser = olsRorSeries(samples);
+  let shown = 0;
+  for (let i = 1; i < samples.length; i += 5) {
+    const live = computeOlsRor(samples.slice(0, i + 1));
+    if (live === null) assert.equal(ser[i].ror, null);
+    else { shown += 1; assert.ok(Math.abs(live - ser[i].ror) < 1e-6); }
+  }
+  // With a miss every 17 s the old rule (restart on any miss) could never fill a 30 s window.
+  assert.ok(shown > samples.length / 5 * 0.8, `slope available at ${shown} of ${Math.floor(samples.length / 5)} checks`);
+});
+
+test('rate of rise series: a long hole restarts the window, exactly like the live value', async () => {
+  const { olsRorSeries } = await import('../src/ror.js');
+  const { computeOlsRor, ROR_MAX_GAP_MS } = await import('../src/roast.js');
+  const mk = (gapMs) => {
+    const rows = [];
+    for (let i = 0; i <= 40; i++) rows.push({ slot: i, tMs: i * 1000, status: 'ok', tempC: 100 + i * 0.2 });
+    for (let i = 0; i <= 40; i++) rows.push({ slot: 41 + i, tMs: 40000 + gapMs + i * 1000, status: 'ok', tempC: 110 + i * 0.2 });
+    return rows;
+  };
+  for (const [gapMs, restarts] of [[ROR_MAX_GAP_MS, false], [ROR_MAX_GAP_MS + 1, true]]) {
+    const rows = mk(gapMs);
+    const ser = olsRorSeries(rows);
+    assert.equal(ser[45].ror === null, restarts, `gap ${gapMs} ms`);
+    for (let i = 30; i < rows.length; i += 3) {
+      const live = computeOlsRor(rows.slice(0, i + 1));
+      if (live === null) assert.equal(ser[i].ror, null); else assert.ok(Math.abs(live - ser[i].ror) < 1e-6);
+    }
+    assert.ok(ser[rows.length - 1].ror !== null, 'a value again once 30 s of readings exist');
+  }
+});
+
+test('samples.csv: tries is the last column; rows without it stay well-formed', async () => {
+  const { formatSamplesCsv } = await import('../src/sync.js');
+  const csv = formatSamplesCsv([
+    { slot: 0, tMs: 20, wallUtc: 'w', status: 'ok', raw257: 1500, tempC: 150, rttMs: 25, batteryPct: 90, powered: true, tries: 2 },
+    { slot: 1, tMs: 1020, wallUtc: 'w', status: 'missed', raw257: null, tempC: null, rttMs: null, batteryPct: null, powered: null }
+  ]).trim().split('\n');
+  const cols = csv[0].split(',');
+  assert.equal(cols[cols.length - 1], 'tries');
+  assert.equal(csv[1].split(',').length, cols.length);
+  assert.equal(csv[1].split(',').pop(), '2');
+  assert.equal(csv[2].split(',').length, cols.length);
+  assert.equal(csv[2].split(',').pop(), '');
+});

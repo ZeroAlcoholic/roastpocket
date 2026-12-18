@@ -3,6 +3,17 @@
 
 import { fmtMmSs } from './chart.js';
 
+// [btMin, btMax] around the given temperatures: 8 °C of margin, snapped out to 25 °C, at
+// least 50 °C apart. No temperatures: undefined (the chart keeps its default range).
+export function btRange(temps) {
+  const v = temps.filter((t) => typeof t === 'number' && Number.isFinite(t));
+  if (!v.length) return {};
+  const lo = Math.max(0, Math.floor((Math.min(...v) - 8) / 25) * 25);
+  let hi = Math.ceil((Math.max(...v) + 8) / 25) * 25;
+  if (hi - lo < 50) hi = lo + 50;
+  return { btMin: lo, btMax: hi };
+}
+
 const EVENT_LABEL = { charge: '入豆', tp: '回溫', dryEnd: '轉黃', fc: '一爆', sc: '二爆', drop: '下豆' };
 
 // opts:
@@ -95,6 +106,16 @@ export function buildChartModel(o) {
   const fromMs = originMs + startSec * 1000;
   const toMs = originMs + endSec * 1000;
   const inWin = (t) => t >= fromMs && t <= toMs;
+  // Temperature range from what is drawn, in 25 °C steps, instead of a fixed 50-275 °C that
+  // left a third of a small panel empty. During a roast 100 °C and 200 °C always count, so the
+  // range holds still from charge to first crack and only moves if the roast leaves it.
+  const temps = o.samples.filter((s) => inWin(s.tMs) && s.status === 'ok' && typeof s.tempC === 'number').map((s) => s.tempC);
+  for (const tg of targets) temps.push(tg.value);
+  if (o.chargeMs != null) {
+    temps.push(100, 200);
+    if (o.ref) for (const p of o.ref.bt) temps.push(p.tempC);
+  }
+  const range = btRange(temps);
   // RoR is meaningless while cold beans quench the probe: plot it once the 30 s window
   // lies fully past TP (or from 120 s when TP is not known yet).
   const rorFrom = o.tp ? o.tp.tMs + 30000 : (o.chargeMs != null ? o.chargeMs + 120000 : fromMs);
@@ -102,6 +123,8 @@ export function buildChartModel(o) {
     originMs,
     startSec,
     endSec,
+    btMin: range.btMin,
+    btMax: range.btMax,
     bt: o.samples.filter((s) => inWin(s.tMs)).map((s) => ({ tMs: s.tMs, tempC: s.status === 'ok' ? s.tempC : null })),
     ror: (o.ror || []).filter((p) => inWin(p.tMs) && p.tMs >= rorFrom),
     ref: o.chargeMs != null ? o.ref || null : null,
