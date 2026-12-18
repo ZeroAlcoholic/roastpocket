@@ -302,7 +302,7 @@ function readBeans_(ss, tabName) {
     // The same bean bought twice (two rows) is one entry in the list.
     if (seen[id]) continue;
     seen[id] = true;
-    list.push({ id: id, name: name, label: label, remain: remCol >= 0 ? row[remCol] : '' });
+    list.push({ id: id, name: name, label: label, process: process, remain: remCol >= 0 ? row[remCol] : '' });
   }
   return list;
 }

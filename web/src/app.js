@@ -5,6 +5,7 @@
 // - IndexedDB durability: 'strict' + automatic offline outbox upload to Google Apps Script
 
 import { El600UsbClient, readWithRetry } from './usb.js';
+import { beanTagModel, renderBeanTag } from './beantag.js';
 import {
   HOLD_MS,
   UNDO_WINDOW_MS,
@@ -130,7 +131,10 @@ function releaseWakeLock() {
   }
 }
 
+let catalogBeans = [];
+
 function populateCatalog(beans) {
+  catalogBeans = beans || [];
   const sel = $('beanSelect');
   const prev = sel.value;
   sel.innerHTML = '';
@@ -655,6 +659,9 @@ function paintUi() {
 
   const nowRelMs = session ? Math.max(0, performance.now() - session.originMono) : 0;
   const timer = timerState({ active: !!session, live: roast.live, batch: roast.batch, nowMs: nowRelMs, chargeMs: roast.chargeMs, lastDropMs: roast.lastDropMs });
+  const liveBatch = roast.live && roast.chargeMs !== null ? extractBatches(roast.events).slice(-1)[0] : null;
+  renderBeanTag($('beanTag'), beanTagModel({ batch: liveBatch || null, selected: selectedBean(), catalog: catalogBeans }));
+
   $('timerLabel').textContent = timer.label;
   $('timerVal').textContent = timer.value;
 

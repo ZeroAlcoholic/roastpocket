@@ -310,3 +310,23 @@ test('chart: the forecast line keeps its slope when it leaves the panel; target 
     }
   }
 });
+
+test('bean tag: the process is its own tag; the live batch wins over the next selection', async () => {
+  const { beanTagModel } = await import('../src/beantag.js');
+  const catalog = [
+    { id: '衣索比亞 古吉 水洗', name: '衣索比亞 古吉 水洗', label: '古吉 水洗', process: '水洗' },
+    { id: 'K1', name: '肯亞 涅里 AA 日曬', label: '涅里 AA 日曬', process: '日曬' },
+    { id: 'OLD', name: '耶加雪菲' }
+  ];
+  const sel = { beanId: 'K1', beanName: '肯亞 涅里 AA 日曬' };
+  assert.deepEqual(beanTagModel({ batch: null, selected: sel, catalog }), { name: '涅里 AA', process: '日曬' });
+  // Roasting: the bean that went in, even after the list moved on to the next one.
+  const batch = { beanId: '衣索比亞 古吉 水洗', beanName: '衣索比亞 古吉 水洗' };
+  assert.deepEqual(beanTagModel({ batch, selected: sel, catalog }), { name: '古吉', process: '水洗' });
+  // Not in the list any more (rotated out of the newest 20), or an older cache: the recorded name, no tag.
+  assert.deepEqual(beanTagModel({ batch: { beanId: 'GONE', beanName: '巴西 喜拉朵 日曬' }, selected: sel, catalog }), { name: '巴西 喜拉朵 日曬', process: '' });
+  assert.deepEqual(beanTagModel({ batch: null, selected: { beanId: 'OLD', beanName: '耶加雪菲' }, catalog }), { name: '耶加雪菲', process: '' });
+  // No bean chosen: nothing to show.
+  assert.equal(beanTagModel({ batch: null, selected: { beanId: '', beanName: '臨時豆' }, catalog }), null);
+  assert.equal(beanTagModel({ batch: { beanId: '', beanName: '' }, selected: sel, catalog }), null);
+});

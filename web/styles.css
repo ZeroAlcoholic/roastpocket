@@ -127,8 +127,16 @@ body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { di
   border: 1px solid var(--line);
   border-radius: 12px;
 }
-.bt-wrap { grid-area: bt; text-align: left; }
-.bt-label { font-size: 12px; color: var(--mute); letter-spacing: 0.5px; }
+.bt-wrap { grid-area: bt; min-width: 0; text-align: left; }
+.bt-label { display: flex; align-items: center; min-width: 0; font-size: 12px; color: var(--mute); letter-spacing: 0.5px; }
+/* Bean of the moment: the name gives way (ellipsis), the process tag never does. */
+.sw.bt { flex: none; }
+.bt-word { flex: none; white-space: nowrap; }
+/* With a bean named, its name stands where the word 豆溫 was: the column is too narrow for both. */
+.bt-word.hidden { display: none; }
+.bean-tag { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.bean-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cfe7da; }
+.bean-proc { flex: none; padding: 0 6px; border-radius: 5px; background: #3b2f12; color: var(--gold); font-weight: 800; line-height: 1.5; }
 .bt-val { font-size: clamp(40px, 12vw, 60px); font-weight: 800; line-height: 1.05; color: var(--text); font-variant-numeric: tabular-nums; }
 .bt-val.stale { color: #677d73; }
 .bt-val .unit { font-size: 0.42em; margin-left: 3px; color: var(--mute); font-weight: 600; }
