@@ -56,6 +56,14 @@ function alogComputed(p, slice, chargeIdx) {
   return c;
 }
 
+// The phone's local date as YYYY-MM-DD, like roastdate and roasttime. The UTC date is the
+// day before until 08:00 in Taiwan.
+export function localIsoDate(ms) {
+  const d = new Date(ms);
+  const pad2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
 // Artisan stores an event value v (0..100) internally as v/10 + 1 (0 stays 0); see Artisan
 // util.events_external_to_internal_value. Writing v itself would show 3 as "20" in Artisan.
 export function artisanEventValue(v) {
@@ -142,9 +150,7 @@ export function buildAlog(batchInfo, allSamples, sessionMeta = {}) {
   }
 
   const utc = new Date(batchInfo.charge.utc_ms || Date.now());
-  // Local date, like roastdate and roasttime (the UTC date is the day before until 08:00 in Taiwan).
-  const pad2 = (n) => String(n).padStart(2, '0');
-  const isoDate = `${utc.getFullYear()}-${pad2(utc.getMonth() + 1)}-${pad2(utc.getDate())}`;
+  const isoDate = localIsoDate(utc.getTime());
   const hhmmss = utc.toTimeString().slice(0, 8);
   const epoch = Math.floor(utc.getTime() / 1000);
   const tzOffset = -utc.getTimezoneOffset() * 60;

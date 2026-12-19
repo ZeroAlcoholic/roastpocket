@@ -3,6 +3,7 @@
 // because Google Apps Script Web Apps do not serve CORS preflight responses.
 
 import { computeProfile } from './profile.js';
+import { localIsoDate } from './alog.js';
 
 const CFG_KEY = 'el600_sync_cfg_v1';
 const CATALOG_KEY = 'el600_bean_catalog_v1';
@@ -203,6 +204,8 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
     session_id: sessionMeta.sessionId,
     started_utc: new Date(sessionMeta.startedUtc).toISOString(),
     closed_utc: new Date(sessionMeta.closedUtc || Date.now()).toISOString(),
+    // 'end' = 結束 was held; otherwise why the session closed by itself (autoclose.js).
+    closed_by: sessionMeta.closedBy || 'end',
     simulated: !!sessionMeta.simulated,
     device: sessionMeta.device || {},
     slots: samples.length,
@@ -259,14 +262,14 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       dev_pct: r1(p.phases && p.phases.development && p.phases.development.pct),
       ror_fc: v(p.rorAtFc), ror_drop: v(p.rorAtDrop), auc: v(p.auc), shape_flags: flags,
       sc_s: p.sc ? Math.round(p.sc.sec) : '', sc_c: v(p.sc && p.sc.tempC)
-    } : {};
+    } : (b.charge && !b.drop ? { shape_flags: 'no_drop' } : {});
     const amb = sessionMeta.ambient ? sessionMeta.ambient[b.batch] : null;
     if (amb) Object.assign(metrics, { amb_c: amb.tempC, amb_rh: amb.rhPct, amb_hpa: amb.hPa });
     return {
       ...metrics,
       session_id: sessionMeta.sessionId,
       batch: b.batch,
-      roast_date: new Date(b.charge ? b.charge.utc_ms : sessionMeta.startedUtc).toISOString().slice(0, 10),
+      roast_date: localIsoDate(b.charge ? b.charge.utc_ms : sessionMeta.startedUtc),
       bean_id: b.beanId || '',
       bean_name: b.beanName || '',
       in_g: b.inG ?? '',

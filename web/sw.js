@@ -30,6 +30,7 @@ const ASSETS = [
   './src/recovery.js',
   './src/outbox.js',
   './src/archive.js',
+  './src/autoclose.js',
   './src/beantag.js',
   './vendor/qrcode.mjs',
   './icons/favicon.svg',

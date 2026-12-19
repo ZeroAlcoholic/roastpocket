@@ -15,6 +15,7 @@
    - 開過一次後可離線冷啟。
    - 收場後自動上傳；離線時留在手機，下次開啟網頁或恢復連線時補傳。手機保留最近 20 場已上傳場次，更舊的已上傳場次自動從手機移除（Drive 上仍在）；未上傳的場次不會被移除。
    - 烘到一半網頁被關掉或重新載入：再開啟會接續同一場，離開的時間在曲線上是缺口，鍋內時間照實際時間走。
+   - 忘了按「結束」：網頁開著時，烘豆機關機（讀到 100°C 以下，或連續 10 分鐘讀不到）且 60 分鐘沒有任何操作，就自動收場並上傳。鍋子還熱時（預熱、休息）不會收場。網頁被關掉的話，隔天再開會直接收場上傳，同一天再開則接續。`session.json` 的 `closed_by` 記錄收場方式（`end`／`idle`／`new-day`）；沒下豆就收場的那鍋，RoastLog 的 `shape_flags` 標 `no_drop`。
    - 開發時可在電腦跑 `python -B web/dev_server.py 8600`，開 `http://127.0.0.1:8600/app.html`。
 3. **不接烘豆機先測**：手機 → 設定 →「開啟模擬訊號演練」→ 開場，跑一鍋模擬並上傳，確認 Drive 與試算表都有資料。
 
@@ -33,7 +34,7 @@ roastpocket/
 │   ├── styles.css / sw.js / manifest.webmanifest
 │   ├── dev_server.py                      #   零依賴本機／區網測試伺服器
 │   ├── src/                               #   modbus, ch340, usb, roast, alog, storage, sync, app
-│   │                                      #   recovery（重新載入後接續時間軸）、outbox（上傳佇列與本機保留上限）
+│   │                                      #   recovery（重新載入後接續時間軸）、outbox（上傳佇列與本機保留上限）、autoclose（忘按結束時自動收場）
 │   │                                      #   detect（入豆/下豆/回溫點偵測，移植 Artisan）、profile（每鍋指標/WCRC）
 │   │                                      #   chart/roastview/livepanel/assist（曲線與機旁畫面）、ror、knobs（火力/風門）
 │   │                                      #   simulate（77 條曲線）、plant（虛擬烘豆機＋故障注入）、plausibility（讀值合理性）

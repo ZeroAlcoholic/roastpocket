@@ -7,10 +7,11 @@ import { extractBatches } from './roast.js';
 import { buildAlog } from './alog.js';
 import { buildSessionPackage } from './sync.js';
 
-// The time 結束 was held, also when the archive is built later (retry after a reload).
+// The time 結束 was held, also when the archive is built later (retry after a reload). A
+// session that closed by itself brings its closedUtc (when activity stopped).
 export function closedMeta(meta, events, nowUtc = Date.now()) {
   const endEv = events.find((e) => e.event === 'end');
-  return { ...meta, closedUtc: endEv ? endEv.utc_ms : nowUtc, state: 'closed' };
+  return { ...meta, closedUtc: endEv ? endEv.utc_ms : (meta.closedUtc || nowUtc), state: 'closed' };
 }
 
 export const hasEnded = (events) => events.some((e) => e.event === 'end');

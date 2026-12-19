@@ -28,6 +28,7 @@ import { parseSetup, encodeSetup, validateConfig, makeSecret } from './setup.js'
 import { resumePoint } from './recovery.js';
 import { OutboxRunner } from './outbox.js';
 import { archiveSession, hasEnded } from './archive.js';
+import { autoCloseReason, closeOnOpenReason, lastActivityUtc, AUTO_CLOSE_TEXT } from './autoclose.js';
 import {
   loadSyncConfig,
   saveSyncConfig,
@@ -387,6 +388,15 @@ async function runSlot() {
       setAlert(`第 ${slot} 秒寫入失敗：${err.message}`);
     }
 
+    // A forgotten 結束 (or a missed drop) still closes the session and uploads it. Not while a
+    // knob change is still grouping: someone is at the roaster, and closing would lose it.
+    const why = knobBar && knobBar.hasPending() ? null
+      : autoCloseReason({ events: roast.events, samples, nowUtc: Date.now(), startedUtc: activeSession.startedUtc });
+    if (why) {
+      await finalizeSession(why);
+      return;
+    }
+
     paintUi();
     drawCurve();
   } catch (err) {
@@ -565,23 +575,31 @@ function resumeSession(prev, prevSamples, prevEvents) {
 
 // --- Session Finalization & Google Drive Outbox Sync ---
 
-async function finalizeSession() {
+// closedBy: '' when 結束 was held, else the autoclose.js reason.
+async function finalizeSession(closedBy = '') {
   if (!session) return;
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-  const closing = { store, meta: session, samples: samples.slice(), events: roast.events.slice() };
+  // Closed by itself: the session ended when activity stopped, not when the close noticed it.
+  const meta = closedBy
+    ? { ...session, closedBy, closedUtc: lastActivityUtc({ events: roast.events, samples, startedUtc: session.startedUtc }) }
+    : session;
+  const closing = { store, meta, samples: samples.slice(), events: roast.events.slice() };
   session = null;
   releaseWakeLock();
   $('controls').classList.add('hidden');
   $('startBar').classList.remove('hidden');
   try {
     const n = await archiveSession(closing);
-    setStatus(`已封存 ${n} 鍋，上傳中…`);
+    setStatus(`${closedBy ? `${AUTO_CLOSE_TEXT[closedBy]}，` : ''}已封存 ${n} 鍋，上傳中…`);
   } catch (err) {
-    // Readings and marks (with the 結束 mark) stay in the device database and the session
-    // stays open there: the next start of the page builds the archive again.
+    // Readings and marks stay in the device database and the session stays open there: the
+    // next start of the page builds the archive again (it has the 結束 mark, or is still idle).
     setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理會再封存一次）`);
+    paintUi();
     return;
   }
+  // Knob bar and drill bar sit outside the controls: repaint so they follow the closed session.
+  paintUi();
   await renderOutbox();
   // Not awaited: the upload can take minutes on a slow network and reports for itself.
   syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
@@ -1074,15 +1092,21 @@ async function boot() {
 
   // Sessions left open in the store, newest first. One that already has its 結束 mark is
   // archived now (the archive failed, or the page closed first): nothing more can be
-  // recorded in it. One with no data is closed. The newest of the rest resumes.
+  // recorded in it. So is one whose last activity was on another day (結束 forgotten).
+  // One with no data is closed. The newest of the rest resumes.
   for (const prev of await store.listActiveSessions()) {
     const prevSamples = await store.getSessionSamples(prev.sessionId);
     const prevEvents = await store.getSessionEvents(prev.sessionId);
+    const why = closeOnOpenReason({ events: prevEvents, samples: prevSamples, nowUtc: Date.now(), startedUtc: prev.startedUtc });
     if (!prevSamples.length && !prevEvents.length) {
       await store.saveSessionMeta({ ...prev, state: 'closed' });
-    } else if (hasEnded(prevEvents)) {
+    } else if (hasEnded(prevEvents) || why) {
       try {
-        await archiveSession({ store, meta: prev, samples: prevSamples, events: prevEvents });
+        const meta = why
+          ? { ...prev, closedBy: why, closedUtc: lastActivityUtc({ events: prevEvents, samples: prevSamples, startedUtc: prev.startedUtc }) }
+          : prev;
+        await archiveSession({ store, meta, samples: prevSamples, events: prevEvents });
+        if (why) setStatus(`上次場次：${AUTO_CLOSE_TEXT[why]}`);
       } catch (err) {
         setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理會再封存一次）`);
       }
