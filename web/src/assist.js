@@ -9,10 +9,23 @@ import { computeProfile, compareToReference, DRY_END_C } from './profile.js';
 import { buildChartModel } from './roastview.js';
 import { buildScene, paintCanvas } from './chart.js';
 import { renderStepper, renderPhaseBar, renderSuggestion, renderSummary } from './livepanel.js';
-import { knobMarks } from './knobs.js';
+import { knobMarks, heatCutAfter } from './knobs.js';
+import { hint, holdHint } from './hints.js';
+import { extractBatches } from './roast.js';
 
 const PLAN_KEY = 'el600.plan';
 const SUGGEST_TTL_MS = 90000;
+// The batch summary covers the chart. After this long the chart comes back by itself, so
+// the next charge is watched on the curve without a tap (the coach line reopens it).
+export const SUMMARY_SHOW_MS = 30000;
+
+// Should the summary card go now? It covers the chart, and the chart is what a roast that
+// is live again (charge, or a drop taken back), a detected charge, or simply the next
+// batch coming needs. shownMs: when it was shown (null: not shown).
+export function summaryShouldHide({ charged, chargeSeen, shownMs, nowMs }) {
+  if (charged || chargeSeen) return true;
+  return shownMs !== null && nowMs - shownMs >= SUMMARY_SHOW_MS;
+}
 // A chart shorter than this drops its repeated labels (see buildScene: compact).
 const COMPACT_BELOW_PX = 230;
 
@@ -43,6 +56,8 @@ export class LiveAssist {
     this.cursorTimer = null;
     this.plan = loadPlan();
     this.lastSummaryBatch = 0;
+    this.summaryShownMs = null;
+    this.hintState = null;
     this._bindCursor();
   }
 
@@ -53,6 +68,8 @@ export class LiveAssist {
     this.detectedLog = [];
     this.ref = null;
     this.lastSummaryBatch = 0;
+    this.summaryShownMs = null;
+    this.hintState = null;
     this.d.$('summaryCard').classList.add('hidden');
   }
 
@@ -130,7 +147,10 @@ export class LiveAssist {
 
   batchProfile(chargeMs, crackMs, yellowMs, dropMs, crack2Ms = null) {
     const samples = this.d.getSamples();
-    return computeProfile(samples, { chargeMs, crackMs, crack2Ms, yellowMs, dropMs, endMs: dropMs ?? this.d.nowMs() });
+    // Same untapped-crack estimate as the archive (sync.js, alog.js), so the summary card,
+    // the sheet row and the .alog agree.
+    const session = this.d.getSession();
+    return computeProfile(samples, { chargeMs, crackMs, crack2Ms, yellowMs, dropMs, endMs: dropMs ?? this.d.nowMs() }, { fcEstC: session ? session.fcEstC : undefined });
   }
 
   paint() {
@@ -141,9 +161,11 @@ export class LiveAssist {
     const nowMs = this.d.nowMs();
     const charged = r.live && r.chargeMs !== null;
     document.body.classList.toggle('roasting', charged);
-    // The summary covers the chart. A roast that is live again (charge, or a drop taken back)
-    // needs the chart, so the summary of the batch before goes.
-    if (charged) this.d.$('summaryCard').classList.add('hidden');
+    const chargeSeen = !!(this.pending && this.pending.type === 'charge');
+    if (summaryShouldHide({ charged, chargeSeen, shownMs: this.summaryShownMs, nowMs })) {
+      this.d.$('summaryCard').classList.add('hidden');
+      this.summaryShownMs = null;
+    }
 
     // Slice to the visible span before computing RoR: O(window), not O(session).
     const winFrom = charged ? r.chargeMs - 60000 : nowMs - 240000;
@@ -180,7 +202,7 @@ export class LiveAssist {
       pending: this.pending ? [this.pending] : [],
       ref: charged ? this.ref : null,
       targetDropC: this.plan.targetDropC,
-      targetChargeC: this.plan.targetChargeC,
+      ...this._chargeTarget(charged),
       rorNow,
       knobs: knobMarks(r.events),
       cursorSec: this.cursorSec
@@ -199,6 +221,7 @@ export class LiveAssist {
     } else {
       pulse.classList.add('hidden');
     }
+    this._paintHint({ charged, r, samples, ror, tp, nowMs });
 
     // Flow stepper + phase bar.
     const nowSec = charged ? (nowMs - r.chargeMs) / 1000 : null;
@@ -241,6 +264,45 @@ export class LiveAssist {
     return { rorNow, tp };
   }
 
+  // Before a charge: the planned charge temperature, else the selected bean's last charge on
+  // this phone (same bean, same charge temperature is the first rule of batch consistency).
+  _chargeTarget(charged) {
+    if (charged) return { targetChargeC: null };
+    if (this.plan.targetChargeC) return { targetChargeC: this.plan.targetChargeC };
+    const calib = this.d.getCalib ? this.d.getCalib() : null;
+    const bean = this.d.getSelectedBean ? this.d.getSelectedBean() : '';
+    const c = calib && bean ? calib.lastChargeByBean[bean] : null;
+    return c ? { targetChargeC: c, targetChargeLabel: '上鍋入豆' } : { targetChargeC: null };
+  }
+
+  // Live hint in the lower right of the BT panel. Targets: the planned drop temperature, else
+  // the same bean's last drop on this phone; event temperatures from this probe's taps.
+  _paintHint({ charged, r, samples, ror, tp, nowMs }) {
+    const chip = this.d.$('hintChip');
+    const last = samples.length ? samples[samples.length - 1] : null;
+    let next = null;
+    if (charged && last && last.status === 'ok') {
+      const calib = this.d.getCalib ? this.d.getCalib() : null;
+      if (calib) {
+        const live = extractBatches(r.events).slice(-1)[0];
+        const bean = live ? live.beanName : '';
+        const targetDropC = this.plan.targetDropC || (bean && calib.lastDropByBean[bean]) || null;
+        next = hint({
+          nowMs: last.tMs, btC: last.tempC, ror, tp, chargeMs: r.chargeMs, yellowMs: r.yellowMs, crackMs: r.crackMs,
+          fcC: calib.fcC, dryC: calib.dryC, targetDropC, heatCutSince: (ms) => heatCutAfter(r.events, ms)
+        });
+      }
+    }
+    this.hintState = charged ? holdHint(this.hintState, next, nowMs, `${r.yellowMs}|${r.crackMs}`) : null;
+    const bt = this.scene && this.scene.panels && this.scene.panels.bt;
+    if (!this.hintState || !bt) { chip.classList.add('hidden'); return; }
+    chip.textContent = this.hintState.text;
+    // The canvas sits 4 px inside the chart box (styles.css #curveCanvas).
+    chip.style.left = `${this.scene.panels.right - 2}px`;
+    chip.style.top = `${bt.top + bt.h - 2}px`;
+    chip.classList.remove('hidden');
+  }
+
   // Post-drop summary card for the batch that just finished.
   showSummary(batch) {
     if (!batch || !batch.charge || !batch.drop) return null;
@@ -261,6 +323,7 @@ export class LiveAssist {
     const amb = session && session.ambient ? session.ambient[batch.batch] : null;
     renderSummary(this.d.$('summaryCard'), p, { title: `第 ${batch.batch} 鍋 · ${batch.beanName || batch.beanId || '未指定豆款'}`, refDelta, detectedNote: notes.join('、'), ambient: amb });
     this.lastSummaryBatch = batch.batch;
+    this.summaryShownMs = this.d.nowMs();
     return p;
   }
 

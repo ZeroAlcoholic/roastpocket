@@ -244,14 +244,16 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       : '';
     // Profile metrics (same definitions as the on-screen summary and Artisan).
     const p = chargeMs !== null && dropMs !== null
-      ? computeProfile(samples, { chargeMs, crackMs, crack2Ms: b.crack2 ? b.crack2.press_ms : null, yellowMs: b.yellow ? b.yellow.press_ms : null, dropMs })
+      ? computeProfile(samples, { chargeMs, crackMs, crack2Ms: b.crack2 ? b.crack2.press_ms : null, yellowMs: b.yellow ? b.yellow.press_ms : null, dropMs }, { fcEstC: sessionMeta.fcEstC })
       : null;
     const v = (x) => (x === null || x === undefined || (typeof x === 'number' && !Number.isFinite(x)) ? '' : x);
     const r1 = (x) => (typeof x === 'number' && Number.isFinite(x) ? Number(x.toFixed(1)) : '');
     const flags = p ? [
       ...(p.shape ? ['crash', 'flick', 'stall', 'preFcBump'].filter((k) => p.shape[k] && p.shape[k].detected) : []),
       // First crack not tapped: the dev numbers in this row come from the temperature estimate.
-      ...(p.fc && p.fc.source !== 'marked' ? ['fc_est'] : [])
+      ...(p.fc && p.fc.source !== 'marked' ? ['fc_est'] : []),
+      // An event temperature or RoR here came from a straight line across a reading gap.
+      ...(p.bridged ? ['gap_fill'] : [])
     ].join(' ') : '';
     const metrics = p ? {
       tp_s: v(p.tp && p.tp.sec), tp_c: v(p.tp && p.tp.tempC),

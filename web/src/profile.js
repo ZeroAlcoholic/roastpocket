@@ -13,10 +13,13 @@
 // WCRC Roast Plan scoring follows the 2023 WCRC Rules §8.1–8.3.
 
 import { olsRorSeries } from './ror.js';
+import { bridgedTempAt, bridgedRorAt, BRIDGE_MAX_MS, READ_STEP_MS } from './gapfill.js';
 
 export const DRY_END_C = 150;
 // First crack untapped: the finished batch still gets its development numbers, from the
-// first reading at this temperature (typical first crack on the bean probe), marked estimated.
+// first reading at this temperature, marked estimated. This is the published value; with
+// enough tapped cracks on the phone the caller passes the probe's own (extra.fcEstC,
+// from calib.js), because the same crack reads several degrees apart on different probes.
 export const FC_EST_C = 196;
 export const AUC_BASE_C = 100;
 
@@ -130,7 +133,7 @@ export function analyzeShape(ror, tpMs, fcMs, dropMs, S = SHAPE) {
 }
 
 // events: { chargeMs, yellowMs?, crackMs?, crack2Ms?, dropMs?, endMs? } in session time (ms).
-// extra:  { inG?, outG?, color?, plan?: { chargeC?, dropC?, weightLossPct?, color? } }
+// extra:  { inG?, outG?, color?, fcEstC?, plan?: { chargeC?, dropC?, weightLossPct?, color? } }
 export function computeProfile(samples, events, extra = {}) {
   const { chargeMs } = events;
   if (chargeMs === null || chargeMs === undefined) return null;
@@ -138,9 +141,21 @@ export function computeProfile(samples, events, extra = {}) {
   const inRoast = samples.filter((s) => s.tMs >= chargeMs && s.tMs <= endMs);
   const ok = inRoast.filter((s) => s.status === 'ok' && typeof s.tempC === 'number');
   const rel = (tMs) => (tMs === null || tMs === undefined ? null : (tMs - chargeMs) / 1000);
+  // An event inside a reading gap takes its temperature from the bridge (see gapfill.js);
+  // out.bridged then says so, and the sheet row carries the gap_fill flag. Charge and drop
+  // never do: a gap across either joins the empty drum to the beans, which is no roast curve.
+  let bridged = false;
+  const tempAt = (tMs, bridge = true) => {
+    const s = validAt(samples, tMs);
+    if (s) return s.tempC;
+    if (!bridge) return null;
+    const b = bridgedTempAt(samples, tMs);
+    if (b !== null) bridged = true;
+    return b;
+  };
   const out = {
     complete: events.dropMs !== null && events.dropMs !== undefined,
-    charge: { sec: 0, tempC: r1(validAt(samples, chargeMs)?.tempC ?? null) },
+    charge: { sec: 0, tempC: r1(tempAt(chargeMs, false)) },
     tp: null, dryEnd: null, fc: null, sc: null, drop: null,
     totalSec: rel(endMs),
     phases: null, dtrPct: null, devSec: null, devDeltaC: null,
@@ -148,7 +163,7 @@ export function computeProfile(samples, events, extra = {}) {
     auc: null, aucPhases: null,
     shape: null, ror: [],
     validPct: inRoast.length ? (100 * ok.length) / inRoast.length : null,
-    maxGapSec: 0,
+    maxGapSec: 0, bridged: false,
     weightLossPct: null, wcrc: null
   };
   if (!ok.length) return out;
@@ -175,22 +190,22 @@ export function computeProfile(samples, events, extra = {}) {
 
   // DRY END.
   if (events.yellowMs !== null && events.yellowMs !== undefined) {
-    const s = validAt(samples, events.yellowMs);
-    out.dryEnd = { sec: rel(events.yellowMs), tempC: r1(s?.tempC ?? null), source: 'marked' };
+    out.dryEnd = { sec: rel(events.yellowMs), tempC: r1(tempAt(events.yellowMs)), source: 'marked' };
   } else if (tp) {
     const s = ok.find((x) => x.tMs > tp.tMs && x.tempC >= DRY_END_C && x.tMs <= tpEnd);
     if (s) out.dryEnd = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${DRY_END_C}` };
   }
   if (events.crackMs !== null && events.crackMs !== undefined) {
-    out.fc = { sec: rel(events.crackMs), tempC: r1(validAt(samples, events.crackMs)?.tempC ?? null), source: 'marked' };
+    out.fc = { sec: rel(events.crackMs), tempC: r1(tempAt(events.crackMs)), source: 'marked' };
   } else if (out.complete && tp) {
-    const s = ok.find((x) => x.tMs > tp.tMs && x.tempC >= FC_EST_C);
-    if (s) out.fc = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${FC_EST_C}` };
+    const fcEstC = Number(extra.fcEstC) || FC_EST_C;
+    const s = ok.find((x) => x.tMs > tp.tMs && x.tempC >= fcEstC);
+    if (s) out.fc = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${fcEstC}`, estC: fcEstC };
   }
   if (events.crack2Ms !== null && events.crack2Ms !== undefined) {
-    out.sc = { sec: rel(events.crack2Ms), tempC: r1(validAt(samples, events.crack2Ms)?.tempC ?? null) };
+    out.sc = { sec: rel(events.crack2Ms), tempC: r1(tempAt(events.crack2Ms)) };
   }
-  if (out.complete) out.drop = { sec: rel(events.dropMs), tempC: r1(validAt(samples, events.dropMs)?.tempC ?? null) };
+  if (out.complete) out.drop = { sec: rel(events.dropMs), tempC: r1(tempAt(events.dropMs, false)) };
 
   // Phases (seconds and % of total), ΔT and RoR per phase.
   const total = out.totalSec;
@@ -221,12 +236,16 @@ export function computeProfile(samples, events, extra = {}) {
   // RoR series over the batch window (30 s OLS, gap-reset), plus anchor readings.
   const ror = olsRorSeries(samples.filter((s) => s.tMs >= chargeMs - 30000 && s.tMs <= endMs));
   out.ror = ror.filter((p) => p.tMs >= chargeMs);
-  const rorNear = (tMs) => {
+  const rorNear = (tMs, bridge = false) => {
     let best = null;
     for (const p of out.ror) if (p.ror !== null && p.tMs <= tMs + 1500 && (!best || Math.abs(p.tMs - tMs) < Math.abs(best.tMs - tMs))) best = p;
-    return best && Math.abs(best.tMs - tMs) <= 3000 ? r1(best.ror) : null;
+    if (best && Math.abs(best.tMs - tMs) <= 3000) return r1(best.ror);
+    if (!bridge) return null;
+    const b = bridgedRorAt(samples, tMs);
+    if (b !== null) bridged = true;
+    return r1(b);
   };
-  if (out.fc) out.rorAtFc = rorNear(chargeMs + out.fc.sec * 1000);
+  if (out.fc) out.rorAtFc = rorNear(chargeMs + out.fc.sec * 1000, true);
   if (out.drop) out.rorAtDrop = rorNear(events.dropMs);
   if (out.tp && out.drop && out.drop.sec > out.tp.sec) {
     out.totalRor = r1(((out.drop.tempC - out.tp.tempC) / (out.drop.sec - out.tp.sec)) * 60);
@@ -234,14 +253,25 @@ export function computeProfile(samples, events, extra = {}) {
 
   // AUC above 100 °C from TP to end, per phase as well (°C·min).
   if (tp) {
+    // Trapezoids between good readings, cut at fromMs/toMs. A reading gap up to
+    // BRIDGE_MAX_MS counts along its bridge (and marks the batch bridged); a longer one is
+    // left out, as before.
     const area = (fromMs, toMs) => {
       let a = 0;
       for (let k = 1; k < ok.length; k++) {
         const p = ok[k - 1];
         const q = ok[k];
-        if (p.tMs < fromMs || q.tMs > toMs || q.tMs - p.tMs > 1800) continue;
-        const mid = (p.tempC + q.tempC) / 2;
-        a += Math.max(0, mid - AUC_BASE_C) * (q.tMs - p.tMs) / 60000;
+        const dt = q.tMs - p.tMs;
+        if (q.tMs <= fromMs || p.tMs >= toMs || dt <= 0) continue;
+        if (dt > READ_STEP_MS) {
+          if (dt > BRIDGE_MAX_MS) continue;
+          bridged = true;
+        }
+        const t0 = Math.max(p.tMs, fromMs);
+        const t1 = Math.min(q.tMs, toMs);
+        const at = (t) => p.tempC + ((t - p.tMs) / dt) * (q.tempC - p.tempC);
+        const mid = (at(t0) + at(t1)) / 2;
+        a += Math.max(0, mid - AUC_BASE_C) * (t1 - t0) / 60000;
       }
       return Math.round(a);
     };
@@ -275,6 +305,7 @@ export function computeProfile(samples, events, extra = {}) {
     out.wcrc.total = parts.length ? parts.reduce((a, b) => a + b.score, 0) : null;
     out.wcrc.max = parts.length * 3;
   }
+  out.bridged = bridged;
   return out;
 }
 

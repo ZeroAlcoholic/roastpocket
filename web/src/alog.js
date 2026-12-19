@@ -187,7 +187,7 @@ export function buildAlog(batchInfo, allSamples, sessionMeta = {}) {
     crackMs: batchInfo.crack ? batchInfo.crack.press_ms : null,
     crack2Ms: batchInfo.crack2 ? batchInfo.crack2.press_ms : null,
     dropMs: batchInfo.drop ? dropMs : null
-  }, { inG: batchInfo.inG, outG: batchInfo.outG });
+  }, { inG: batchInfo.inG, outG: batchInfo.outG, fcEstC: sessionMeta.fcEstC });
   const computed = alogComputed(p, slice, chargeIdx);
   const amb = sessionMeta.ambient ? sessionMeta.ambient[batchInfo.batch] : null;
   if (amb) {

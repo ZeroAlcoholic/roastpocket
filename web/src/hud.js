@@ -18,9 +18,14 @@ export function saveState({ active, savedSlot, nextSlot }) {
   return { text: '', level: 'ok' };
 }
 
-// Line under the big temperature: missing-reading age when stale, else outdoor air.
-export function heroSubline({ latestOk, lastOk, nowSec, ambientText }) {
-  if (latestOk) return ambientText ? `室外 ${ambientText}` : '';
+// Line under the big temperature: missing-reading age when stale; after first crack the
+// time since it (the coach line is hidden while roasting, the phase bar is too narrow
+// right after the crack); else outdoor air.
+export function heroSubline({ latestOk, lastOk, nowSec, ambientText, sinceFcSec = null }) {
+  if (latestOk) {
+    if (sinceFcSec !== null) return `一爆後 ${fmtClock(sinceFcSec)}`;
+    return ambientText ? `室外 ${ambientText}` : '';
+  }
   if (lastOk) {
     const ago = Math.max(1, Math.round(nowSec - lastOk.tSec));
     return `缺測 ${ago} 秒 · 上次 ${lastOk.tempC.toFixed(1)}°`;
@@ -41,9 +46,9 @@ export function timerState({ active, live, batch, nowMs, chargeMs, lastDropMs })
 export function coachText({ active, live, batch, dev, tp, chargeMs, yellowMs }) {
   if (!active) return '連 EL600 後開場';
   if (live) {
-    if (dev) return `發展 ${fmtClock(dev.devSec)} · ${dev.dtrPct.toFixed(1)}% · 18%→${fmtClock(dev.eta18Sec)} · 20%→${fmtClock(dev.eta20Sec)}`;
+    if (dev) return `一爆後 ${fmtClock(dev.devSec)} · ${dev.dtrPct.toFixed(1)}% · 20%→${fmtClock(dev.eta20Sec)}`;
     if (tp) return `回溫點 ${tp.tempC.toFixed(1)}° @ ${fmtClock((tp.tMs - chargeMs) / 1000)}${yellowMs ? ' · 已轉黃' : ''}`;
     return `第 ${batch} 鍋 · 等回溫點`;
   }
-  return batch > 0 ? `第 ${batch} 鍋完成` : '預熱中';
+  return batch > 0 ? `第 ${batch} 鍋完成 · 點此看摘要` : '預熱中';
 }

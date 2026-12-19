@@ -22,6 +22,9 @@ test('subline: outdoor air when the reading is live, missing-age when stale, no 
   assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '' }), '');
   assert.equal(heroSubline({ latestOk: false, lastOk: { tSec: 100, tempC: 201.26 }, nowSec: 104.4, ambientText: 'x' }), '缺測 4 秒 · 上次 201.3°');
   assert.equal(heroSubline({ latestOk: false, lastOk: null, nowSec: 9, ambientText: '' }), '等待讀值');
+  // After first crack the line counts from it; a missing reading still wins (it needs action).
+  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '19° 94%', sinceFcSec: 75.6 }), '一爆後 01:15');
+  assert.equal(heroSubline({ latestOk: false, lastOk: { tSec: 100, tempC: 201.26 }, nowSec: 104.4, ambientText: '', sinceFcSec: 75 }), '缺測 4 秒 · 上次 201.3°');
 });
 
 test('timer: counts from charge in a batch, from drop between batches, from start before the first', () => {
@@ -35,9 +38,9 @@ test('timer: counts from charge in a batch, from drop between batches, from star
 test('coach: development first, then turning point, then waiting', () => {
   const dev = { devSec: 75, dtrPct: 12.34, eta18Sec: 120, eta20Sec: 140 };
   const base = { active: true, live: true, batch: 1, chargeMs: 0, yellowMs: null };
-  assert.equal(coachText({ ...base, dev, tp: { tempC: 90, tMs: 60000 } }), '發展 01:15 · 12.3% · 18%→02:00 · 20%→02:20');
+  assert.equal(coachText({ ...base, dev, tp: { tempC: 90, tMs: 60000 } }), '一爆後 01:15 · 12.3% · 20%→02:20');
   assert.equal(coachText({ ...base, dev: null, tp: { tempC: 90.04, tMs: 72000 }, yellowMs: 1 }), '回溫點 90.0° @ 01:12 · 已轉黃');
   assert.equal(coachText({ ...base, dev: null, tp: null }), '第 1 鍋 · 等回溫點');
-  assert.equal(coachText({ ...base, live: false, batch: 3 }), '第 3 鍋完成');
+  assert.equal(coachText({ ...base, live: false, batch: 3 }), '第 3 鍋完成 · 點此看摘要');
   assert.equal(coachText({ active: false }), '連 EL600 後開場');
 });

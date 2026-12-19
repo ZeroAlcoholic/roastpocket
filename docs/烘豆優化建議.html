@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EL600 烘豆優化建議</title>
+<style>
+  :root { --ink: #1c2622; --mute: #5d6b65; --line: #d9e0dc; --bg: #f5f7f4; --card: #fff; --teal: #146949; --gold: #9a6a12; --warn-bg: #fff6df; --code-bg: #eef2ef; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.7 "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; }
+  main { max-width: 780px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { margin: 0 0 4px; font-size: 28px; line-height: 1.3; }
+  .lead { margin: 0 0 20px; color: var(--mute); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 26px; }
+  nav a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--teal); text-decoration: none; font-size: 15px; font-weight: 700; }
+  h2 { margin: 38px 0 6px; padding-top: 8px; font-size: 22px; border-top: 2px solid var(--ink); }
+  .card { margin: 14px 0; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card ol, .card ul { margin: 6px 0; padding-left: 22px; }
+  .card li { margin: 5px 0; }
+  .hint { display: inline-block; padding: 1px 9px; border-radius: 7px; background: #3a2c08; color: #ffe3a3; font-weight: 800; white-space: nowrap; }
+  .note { margin: 10px 0 0; padding: 9px 12px; border-left: 4px solid var(--gold); border-radius: 6px; background: var(--warn-bg); font-size: 15.5px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 16px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { color: var(--mute); font-size: 14px; }
+  .src { font-size: 14px; color: var(--mute); }
+  .src a { color: var(--teal); }
+  footer { margin-top: 40px; color: var(--mute); font-size: 14px; }
+  @media print { body { background: #fff; font-size: 12.5pt; } nav { display: none; } .card { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>EL600 烘豆優化建議</h1>
+  <p class="lead">依 2026-12-19 實烘 7 鍋的數據，加上精品烘豆與烘豆比賽的公開經驗整理。只放做得到、量得到的建議。</p>
+
+  <nav>
+    <a href="#top3">一、先做這三件</a>
+    <a href="#data">二、你的數據</a>
+    <a href="#flow">三、每鍋流程</a>
+    <a href="#bean">四、依豆子調整</a>
+    <a href="#hints">五、畫面提示</a>
+    <a href="#skip">六、不必照做的說法</a>
+    <a href="#src">七、來源</a>
+  </nav>
+
+  <h2 id="top3">一、先做這三件</h2>
+  <div class="card">
+    <ol>
+      <li><b>每鍋入豆溫固定。</b>同一支豆，入豆溫差在 ±3°C 內。7 鍋入豆溫從 175 到 204°C，差了 29°C，是目前最大的變數。選好豆款後，曲線上的「上鍋入豆」線就是目標。</li>
+      <li><b>一爆前就降火，不要等爆了才降。</b>一爆前約 60–120 秒分兩次小幅降火，一爆前 45 秒內不再動火。看到 <span class="hint">準備降火</span> 就開始。</li>
+      <li><b>同一支豆跟上一鍋比，不跟書上的數字比。</b>你這支探針的一爆在 182–193°C，比書上常寫的 196°C 低，這是探針位置造成的，不是錯。App 已改用你自己按過的一爆溫度。</li>
+    </ol>
+  </div>
+
+  <h2 id="data">二、你的數據</h2>
+  <div class="card">
+    <table>
+      <tr><th>項目</th><th>12/19 七鍋</th><th>建議</th></tr>
+      <tr><td>入豆溫</td><td>175–204°C</td><td>同豆 ±3°C</td></tr>
+      <tr><td>轉黃</td><td>148–155°C，5:13–6:35</td><td>溫度正常；時間同豆要穩定</td></tr>
+      <tr><td>一爆</td><td>182–193°C，8:02–9:17</td><td>正常範圍（文獻 7.5–10 分鐘）</td></tr>
+      <tr><td>一爆時升溫率</td><td>11.8–15.2 °C/分</td><td>偏高，多半是降火太晚。提早降火後看它是否下來</td></tr>
+      <tr><td>一爆後升溫</td><td>15–28°C</td><td>淺焙常見約 +8～+14°C。同豆每次少 2–3°C，杯測比較</td></tr>
+      <tr><td>發展比 DTR</td><td>14.5–33%</td><td>先求同豆穩定，不追固定 %</td></tr>
+      <tr><td>曲線異常</td><td>7 鍋中 2 鍋驟降、2 鍋上翹、1 鍋停滯</td><td>都和一爆前後才降火有關</td></tr>
+    </table>
+    <p class="note">一爆時升溫率的「正常值」各家不同，又跟探針有關，所以 App 不把它做成警告，只在摘要裡給數字。</p>
+  </div>
+
+  <h2 id="flow">三、每鍋流程</h2>
+  <div class="card">
+    <h3>開機與鍋間</h3>
+    <ul>
+      <li>每天用同樣火力預熱至少 30 分鐘。當天第一鍋常偏離，不拿來當比較基準。</li>
+      <li>鍋與鍋之間：先讓溫度降下來，再升回入豆溫，在<b>升溫途中</b>入豆。每鍋用同一套做法，入豆溫才會穩。</li>
+    </ul>
+    <h3>入豆到轉黃</h3>
+    <ul>
+      <li>回溫點約 1:10–1:30。入豆溫穩定了，這個時間也會穩定。</li>
+      <li>轉黃約 150°C。看到 <span class="hint">接近轉黃</span> 時注意豆色，轉黃就點 <b>轉黃</b>。</li>
+    </ul>
+    <h3>轉黃到一爆</h3>
+    <ul>
+      <li>需要加風，在轉黃後就加。一爆前 2 分鐘內不再動風門。</li>
+      <li>降火和加風錯開 20–30 秒，不要同時做。</li>
+      <li>一爆前 60–120 秒分兩次降火。降火後在 App 記下火力，提示就會停。</li>
+    </ul>
+    <h3>一爆後</h3>
+    <ul>
+      <li>看大溫度下方的「一爆後 mm:ss」和曲線上的 <span class="hint">距下豆 7°</span>。</li>
+      <li>下豆溫度：在設定的「烘焙目標」填，或不填就用同一支豆上一鍋的下豆溫度。</li>
+    </ul>
+    <h3>調整一支新豆</h3>
+    <ul>
+      <li>每次只改一個變數（入豆溫、降火時間、下豆溫三選一），目標 3 鍋內調好。</li>
+    </ul>
+  </div>
+
+  <h2 id="bean">四、依豆子調整</h2>
+  <div class="card">
+    <table>
+      <tr><th>豆子</th><th>做法</th></tr>
+      <tr><td>日曬（巴西、巴拿馬日曬）</td><td>前段火力溫和。轉黃後降一點火並加風，一爆後保持平穩，避免焦苦。</td></tr>
+      <tr><td>水洗、高海拔較硬的豆（瓜地馬拉、烏干達水洗）</td><td>前段可給較多熱，轉黃後保留火力，接近一爆再分次降，避免停滯。</td></tr>
+      <tr><td>義式用</td><td>比手沖多約 15–20 秒發展就好，不必大改曲線。</td></tr>
+    </table>
+  </div>
+
+  <h2 id="hints">五、畫面提示</h2>
+  <div class="card">
+    <p>烘焙中，曲線右下角一次只出現一則提示。提示只說「曲線在做什麼」，不評好壞。</p>
+    <table>
+      <tr><th>提示</th><th>什麼時候出現</th><th>可以做什麼</th></tr>
+      <tr><td><span class="hint">接近轉黃</span></td><td>豆溫到 147°C 左右，還沒按轉黃</td><td>看豆色，轉黃就點 <b>轉黃</b></td></tr>
+      <tr><td><span class="hint">準備降火</span></td><td>估計一爆前 60–120 秒，還沒記降火</td><td>分兩次小降火，記下火力</td></tr>
+      <tr><td><span class="hint">一爆約 30 秒</span></td><td>估計一爆前 60 秒內</td><td>不再動火和風門，準備聽一爆</td></tr>
+      <tr><td><span class="hint">升溫率回升</span></td><td>轉黃後、一爆前，升溫率又往上</td><td>多半是火太大，可小降火</td></tr>
+      <tr><td><span class="hint">升溫率驟降</span></td><td>一爆後 2 分鐘內，升溫率 1 分鐘內掉 4 成以上</td><td>這鍋先別再降火；下一鍋更早降火</td></tr>
+      <tr><td><span class="hint">升溫率上翹</span></td><td>一爆 45 秒後，升溫率掉下去又往上</td><td>可小降火；下一鍋降火分小步</td></tr>
+      <tr><td><span class="hint">升溫停滯</span></td><td>一爆後升溫率接近 0 持續 30 秒</td><td>考慮提早下豆，或下一鍋一爆前保留火力</td></tr>
+      <tr><td><span class="hint">距下豆 7°</span></td><td>一爆後，有下豆目標時</td><td>倒數到下豆溫度</td></tr>
+      <tr><td><span class="hint">到下豆溫 208°</span></td><td>豆溫到目標減 1°C</td><td>準備下豆</td></tr>
+    </table>
+    <p class="note">一爆溫度用你自己按過的一爆，至少 3 次後才啟用；之前用 196°C。沒按一爆時，驟降、上翹、停滯這三則不會出現。</p>
+  </div>
+
+  <h2 id="skip">六、不必照做的說法</h2>
+  <div class="card">
+    <ul>
+      <li><b>「升溫率必須一路下降」</b>：有名的經驗法則，但被研究質疑；直線曲線也有人烘出好咖啡。</li>
+      <li><b>「發展比一定要 20–25%」</b>：提出者自己也說可以打破。小鍋子火力大，偏低也合理。</li>
+      <li><b>「驟降、上翹一定烘焙味」</b>：SCA 認為證據還不夠。</li>
+      <li><b>書上的一爆溫度、下豆溫度</b>：依探針與機台而定，只能拿來參考範圍。</li>
+      <li><b>日曬豆入豆溫要高還是低</b>：各家說法相反，用自己的杯測決定。</li>
+    </ul>
+  </div>
+
+  <h2 id="src">七、來源</h2>
+  <div class="card src">
+    <ul>
+      <li>批次間流程與一致性：<a href="https://cropster.com/blog-post/between-batch-protocol-for-coffee-roasters-the-whats-whys-and-hows-from-experts">Cropster BBP</a>、<a href="https://www.scottrao.com/blog/2023/9/20/consistency-in-roasting">Scott Rao 2023</a></li>
+      <li>一爆前降火、一爆預估：<a href="https://help.cropster.com/how-to-use-the-first-crack-prediction">Cropster 一爆預測</a>、<a href="https://oilslickcoffee.com/roasting/avoid-flick-crash">Oil Slick：避免 flick／crash</a>、<a href="https://cropster.com/blog-post/the-flick">Rao：The Flick</a>、<a href="https://greencoffeecollective.com/pages/glossary/crash-and-flick">Green Coffee Collective</a></li>
+      <li>發展時間與風味（同儕審查）：<a href="https://www.mdpi.com/2306-5710/6/2/29">Münchow 2020</a>、<a href="https://www.mdpi.com/2306-5710/6/4/70">Alstrup 2020</a></li>
+      <li>升溫率爭議：<a href="https://royalcoffee.com/rate-of-rise-where-do-you-stand/">Royal Coffee</a>、<a href="https://scottrao.com/blog/2016/8/25/development-time-ratio">Rao：DTR</a>、<a href="https://sca.coffee/sca-news/coffee-decoded-8-baked-coffee">SCA：Baked</a></li>
+      <li>階段與轉黃：<a href="https://artisan-roasterscope.blogspot.com/2017/02/roast-phases-statistics-and-phases-lcds.html">Artisan phases</a>；比賽規則：<a href="https://korea.sca.coffee/s/2023-WCRC-Rules-and-Regulations.pdf">WCRC 2023</a></li>
+      <li>依豆子調整：<a href="https://perfectdailygrind.com/2017/10/how-to-roast-natural-honey-processed-coffee/">PDG：日曬與蜜處理</a>、<a href="https://www.roastmagazine.com/stories/beyond-elevation">Roast Magazine：Beyond Elevation</a>、<a href="https://eng.firescope.cropster.com/posts/designing-roasting-profiles-according-to-coffee-processing">Cropster Firescope</a></li>
+      <li>探針差異：<a href="https://perfectdailygrind.com/2020/05/coffee-roasting-probes-and-tips-on-using-them/">PDG：探針</a>、<a href="https://perfectdailygrind.com/2020/09/roasting-for-filter-and-espresso-at-home-royal-coffee/">PDG／Royal</a></li>
+    </ul>
+    <p>沒讀到原文、沒有引用的：Rob Hoos 的書、需付費的 Barista Hustle，以及各國烘豆賽冠軍的逐點曲線（沒有公開數字）。</p>
+  </div>
+
+  <footer>2026-12-19 整理。數據來自 EL600 豆溫探針；其他探針的數字會不同。</footer>
+</main>
+</body>
+</html>

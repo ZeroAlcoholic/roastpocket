@@ -2,6 +2,7 @@
 // the post-batch summary and the simulation report, so all three draw the same thing.
 
 import { fmtMmSs } from './chart.js';
+import { gapBridges, bridgedTempAt } from './gapfill.js';
 
 // [btMin, btMax] around the given temperatures: 8 °C of margin, snapped out to 25 °C, at
 // least 50 °C apart. No temperatures: undefined (the chart keeps its default range).
@@ -22,16 +23,22 @@ const EVENT_LABEL = { charge: '入豆', tp: '回溫', dryEnd: '轉黃', fc: '一
 //   tp: { tMs, tempC } | null; dryEndAuto: { tMs, tempC } | null (150 °C crossing)
 //   pending: [{ type, tMs, tempC }] detector suggestions awaiting a tap
 //   ref: { bt: [{sec,tempC}], ror: [{sec,ror}], label } | null
-//   targetDropC, targetChargeC, rorNow, cursorSec
+//   targetDropC, targetChargeC, targetChargeLabel (default 目標入豆), rorNow, cursorSec
 //   knobs: [{ tMs, kind: 'heat'|'air', value }] recorded knob settings (optional)
 export function buildChartModel(o) {
   const nowMs = o.nowMs;
-  const tempAt = (tMs) => {
+  // bridge: an event inside a reading gap sits on the bridge, not on the next reading after
+  // it. Not for charge or drop: there the gap joins the empty drum to the beans.
+  const tempAt = (tMs, bridge = true) => {
     let best = null;
     for (const s of o.samples) {
       if (s.status !== 'ok' || typeof s.tempC !== 'number') continue;
       if (!best || Math.abs(s.tMs - tMs) < Math.abs(best.tMs - tMs)) best = s;
       if (s.tMs > tMs + 2000) break;
+    }
+    if (bridge && (!best || Math.abs(best.tMs - tMs) > 3000)) {
+      const bridged = bridgedTempAt(o.samples, tMs);
+      if (bridged !== null) return bridged;
     }
     return best ? best.tempC : null;
   };
@@ -55,17 +62,19 @@ export function buildChartModel(o) {
     const rel = (tMs) => (tMs - originMs) / 1000;
     // Labels carry name + time only; the dot sits on the curve at the event temperature,
     // and the exact temperatures are in the crosshair readout and the batch summary.
-    const lab = (key, tMs, tempC, pending = false) => {
+    // approx: not tapped, taken from the temperature (shown with ≈).
+    const lab = (key, tMs, tempC, pending = false, approx = false) => {
       const time = key === 'charge' ? '' : ` ${fmtMmSs(rel(tMs))}`;
-      events.push({ key, tMs, tempC, pending, label: `${EVENT_LABEL[key]}${time}${pending ? ' ?' : ''}` });
+      events.push({ key, tMs, tempC, pending, label: `${EVENT_LABEL[key]}${approx ? '≈' : ''}${time}${pending ? ' ?' : ''}` });
     };
-    lab('charge', o.chargeMs, tempAt(o.chargeMs));
+    lab('charge', o.chargeMs, tempAt(o.chargeMs, false));
     if (o.tp) lab('tp', o.tp.tMs, o.tp.tempC);
     const deMs = o.dryEndMs ?? (o.dryEndAuto ? o.dryEndAuto.tMs : null);
     if (o.dryEndMs != null) lab('dryEnd', o.dryEndMs, tempAt(o.dryEndMs));
+    else if (o.dryEndAuto) lab('dryEnd', o.dryEndAuto.tMs, o.dryEndAuto.tempC, false, true);
     if (o.fcMs != null) lab('fc', o.fcMs, tempAt(o.fcMs));
     if (o.scMs != null) lab('sc', o.scMs, tempAt(o.scMs));
-    if (o.dropMs != null) lab('drop', o.dropMs, tempAt(o.dropMs));
+    if (o.dropMs != null) lab('drop', o.dropMs, tempAt(o.dropMs, false));
 
     // Phases: drying to DRY END (marked or 150 °C), Maillard to FC, development to now/DROP.
     const pct = (a, b) => (nowSec > 0 ? Math.round((100 * (b - a)) / nowSec) : 0);
@@ -97,7 +106,7 @@ export function buildChartModel(o) {
     originMs = nowMs;
     startSec = -180;
     endSec = 10;
-    if (o.targetChargeC) targets.push({ panel: 'bt', value: o.targetChargeC, label: '目標入豆' });
+    if (o.targetChargeC) targets.push({ panel: 'bt', value: o.targetChargeC, label: o.targetChargeLabel || '目標入豆' });
   }
   for (const p of o.pending || []) {
     if (p.tMs >= originMs + startSec * 1000) events.push({ key: p.type, tMs: p.tMs, tempC: p.tempC, pending: true, label: `${EVENT_LABEL[p.type] || p.type}?` });
@@ -126,6 +135,8 @@ export function buildChartModel(o) {
     btMin: range.btMin,
     btMax: range.btMax,
     bt: o.samples.filter((s) => inWin(s.tMs)).map((s) => ({ tMs: s.tMs, tempC: s.status === 'ok' ? s.tempC : null })),
+    // Straight lines across reading gaps, drawn thin and dashed: estimated, not read.
+    bridges: gapBridges(o.samples).filter((g) => g.to.tMs >= fromMs && g.from.tMs <= toMs),
     ror: (o.ror || []).filter((p) => inWin(p.tMs) && p.tMs >= rorFrom),
     ref: o.chargeMs != null ? o.ref || null : null,
     events,

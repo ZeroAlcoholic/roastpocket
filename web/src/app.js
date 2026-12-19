@@ -29,6 +29,7 @@ import { resumePoint } from './recovery.js';
 import { OutboxRunner } from './outbox.js';
 import { archiveSession, hasEnded } from './archive.js';
 import { autoCloseReason, closeOnOpenReason, lastActivityUtc, AUTO_CLOSE_TEXT } from './autoclose.js';
+import { personalCalib, liveCalibRows as buildLiveCalibRows } from './calib.js';
 import {
   loadSyncConfig,
   saveSyncConfig,
@@ -60,6 +61,12 @@ let simMode = false;
 let drill = null; // { plant, el600 } virtual roaster + faulty EL600 for drill mode
 let assist = null;
 let knobBar = null;
+// Personal calibration (calib.js): sheet rows of the sessions on the phone, plus the
+// batches finished in this session. The session rows are rebuilt from the events (see
+// refreshLiveCalib), so a drop taken back stops counting and a resumed session keeps its
+// finished batches. Cache: batch -> { dropMs, row }.
+let calibSessions = [];
+let liveCalibRows = new Map();
 const guard = new PlausibilityGuard();
 const ambient = new AmbientCache();
 let frozenShown = false;
@@ -89,6 +96,16 @@ function setAlert(msg) {
     el.textContent = msg;
     el.classList.remove('hidden');
   }
+}
+
+function currentCalib() {
+  const live = session ? [{ sessionId: session.sessionId, rows: [...liveCalibRows.values()].map((x) => x.row) }] : [];
+  return personalCalib([...live, ...calibSessions]);
+}
+
+function refreshLiveCalib() {
+  liveCalibRows = buildLiveCalibRows(extractBatches(roast.events), liveCalibRows, (b) =>
+    assist.batchProfile(b.charge.press_ms, b.crack ? b.crack.press_ms : null, b.yellow ? b.yellow.press_ms : null, b.drop.press_ms, b.crack2 ? b.crack2.press_ms : null));
 }
 
 function makeSessionId() {
@@ -277,6 +294,10 @@ async function startSession() {
     },
     state: 'active'
   };
+  liveCalibRows = new Map();
+  // The untapped-crack estimate of this session's archive (kept in the stored meta, so a
+  // resumed or reopened session archives with the same value).
+  session.fcEstC = currentCalib().fcC;
   samples = [];
   roast.reset();
   nextSlot = 0;
@@ -462,6 +483,15 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   setStatus(labelMap[type] || '已記錄');
 
   assist.syncRoast();
+  // Calibration first: the summary card below uses the session's untapped-crack estimate.
+  if (type === 'drop' || type === 'undo') {
+    refreshLiveCalib();
+    const fc = currentCalib().fcC;
+    if (session.fcEstC !== fc) {
+      session.fcEstC = fc;
+      store.saveSessionMeta(session).catch((err) => setAlert(`場次資料未存：${err.message}`));
+    }
+  }
   if (type === 'drop') {
     const done = extractBatches(roast.events).find((b) => b.batch === ev.batch);
     assist.showSummary(done);
@@ -559,6 +589,8 @@ function resumeSession(prev, prevSamples, prevEvents) {
   samples = prevSamples;
   roast.replay(prevEvents);
   assist.replaySamples(prevSamples);
+  liveCalibRows = new Map();
+  refreshLiveCalib();
   if (prev.simulated) {
     // A drill session must resume as a drill, never by reading USB.
     simMode = true;
@@ -673,12 +705,16 @@ function paintUi() {
   btEl.innerHTML = `${shownC !== null ? shownC.toFixed(1) : '---.-'}<span class="unit">°C</span>`;
   btEl.classList.toggle('stale', !latestOk);
   const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
+  const subNowSec = session ? (performance.now() - session.originMono) / 1000 : 0;
+  const sinceFcSec = roast.live && roast.crackMs !== null ? Math.max(0, subNowSec - roast.crackMs / 1000) : null;
   $('btSub').textContent = heroSubline({
     latestOk,
     lastOk: lastOkSample && session ? { tSec: lastOkSample.tMs / 1000, tempC: lastOkSample.tempC } : null,
-    nowSec: session ? (performance.now() - session.originMono) / 1000 : 0,
-    ambientText: amb ? formatAmbient(amb) : ''
+    nowSec: subNowSec,
+    ambientText: amb ? formatAmbient(amb) : '',
+    sinceFcSec
   });
+  $('btSub').classList.toggle('fc', latestOk && sinceFcSec !== null);
 
   // RoR is hidden while cold beans quench the probe (charge pending, or < TP + 30 s):
   // a reading like -70 °C/min there is the probe, not the beans.
@@ -751,6 +787,7 @@ function downloadText(filename, content) {
 
 async function renderOutbox() {
   const items = await store.listOutbox();
+  calibSessions = items.map((i) => ({ sessionId: i.sessionId, rows: (i.payload && i.payload.summary_rows) || [] }));
   const pendingCount = items.filter((i) => i.status !== 'synced').length;
   updateOutboxBadge(pendingCount);
   const el = $('outboxList');
@@ -880,6 +917,8 @@ async function boot() {
     getSamples: () => samples,
     getRoast: () => roast,
     getSession: () => session,
+    getCalib: () => currentCalib(),
+    getSelectedBean: () => selectedBean().beanName,
     nowMs: () => (session ? Math.max(0, performance.now() - session.originMono) : 0),
     // A tapped suggestion is recorded as a human event at the detected moment.
     record: (type, tMs, note) => {
@@ -943,6 +982,15 @@ async function boot() {
   $('btnConnect').onclick = handleConnectClick;
   $('btnStartSession').onclick = startSession;
   $('btnYellow').onclick = () => recordHumanEvent('yellow', { pressMono: performance.now(), confirmMono: performance.now() });
+  // Between batches the coach line, or the 下豆後 timer (the coach line is hidden in
+  // landscape), reopens the last batch summary; it hides itself after a while.
+  const reopenSummary = () => {
+    if (!session || roast.live) return;
+    const done = extractBatches(roast.events).filter((b) => b.drop).pop();
+    if (done) assist.showSummary(done);
+  };
+  $('coachBar').onclick = reopenSummary;
+  $('timerVal').parentElement.onclick = reopenSummary;
   $('btnCrack').onclick = () => {
     const type = nextCrackType(roast);
     if (type) recordHumanEvent(type, { pressMono: performance.now(), confirmMono: performance.now() });

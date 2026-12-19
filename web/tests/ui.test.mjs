@@ -224,7 +224,8 @@ test('summary card: headline figures first; a drop with no reading shows a dash 
   const kpis = el.innerHTML.slice(el.innerHTML.indexOf('class="kpis"'), el.innerHTML.indexOf('class="flags"'));
   assert.ok(kpis.includes(`${p.dtrPct.toFixed(1)}%`) && kpis.includes(`${p.drop.tempC.toFixed(1)}°`), 'DTR and drop temperature lead the card');
   assert.ok(el.innerHTML.indexOf('class="kpis"') < el.innerHTML.indexOf('class="flags"'));
-  const gap = samples.map((s) => (Math.abs(s.tMs - ev.dropMs) <= 3000 ? { ...s, status: 'timeout', tempC: null } : s));
+  // Readings stop before the drop and never come back: no bridge, so no drop temperature.
+  const gap = samples.map((s) => (s.tMs >= ev.dropMs - 3000 ? { ...s, status: 'timeout', tempC: null } : s));
   const el2 = fakeEl();
   assert.doesNotThrow(() => renderSummary(el2, computeProfile(gap, ev), { title: 't' }));
   assert.match(el2.innerHTML, /<span>下豆<\/span><b>—<\/b>/);

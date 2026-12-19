@@ -50,6 +50,7 @@ function niceStep(range, target) {
 //   startSec/endSec: visible window in seconds relative to originMs (CHARGE, or now when idle)
 //   originMs: time zero (CHARGE ms, or null => labels relative to now)
 //   bt: [{tMs, tempC|null}], ror: [{tMs, ror|null}]
+//   bridges: [{ from: {tMs, tempC}, to: {tMs, tempC} }] straight lines across reading gaps
 //   ref: { bt: [{sec, tempC}], ror: [{sec, ror}], label } | null
 //   events: [{ key, tMs, tempC, label, pending }]
 //   phases: [{ fromSec, toSec, label }] (0..3)
@@ -176,15 +177,20 @@ export function buildScene(model, size) {
   }
 
   // --- polylines (broken at gaps) ---
-  const poly = (points, yFn, color, width, layer, dash) => {
+  // maxStepSec: points further apart than this are not joined (a reading gap); the BT
+  // curve passes 2.5 s, so a gap is never drawn as a solid line that looks read.
+  const poly = (points, yFn, color, width, layer, dash, maxStepSec = Infinity) => {
     let run = [];
+    let lastS = null;
     const flush = () => {
       if (run.length > 1) items.push({ kind: 'line', layer, pts: run, color, width, dash });
       run = [];
     };
     for (const p of points) {
-      if (p.v === null || p.s < x0 || p.s > x1) { flush(); continue; }
+      if (p.v === null || p.s < x0 || p.s > x1) { flush(); lastS = null; continue; }
+      if (lastS !== null && p.s - lastS > maxStepSec) flush();
       run.push([xOf(p.s), yFn(p.v)]);
+      lastS = p.s;
     }
     flush();
   };
@@ -192,7 +198,11 @@ export function buildScene(model, size) {
     poly(S.ref.bt.map((p) => ({ s: p.sec, v: p.tempC })), yBt, THEME.ref, 1.5, 2);
     poly((S.ref.ror || []).map((p) => ({ s: p.sec, v: p.ror })), yRor, THEME.ref, 1.5, 2);
   }
-  poly((S.bt || []).map((p) => ({ s: sec(p.tMs), v: p.tempC })), yBt, THEME.bt, 2, 4);
+  poly((S.bt || []).map((p) => ({ s: sec(p.tMs), v: p.tempC })), yBt, THEME.bt, 2, 4, null, 2.5);
+  // Reading gaps: thin dashed line between the readings on either side (see gapfill.js).
+  for (const g of S.bridges || []) {
+    poly([{ s: sec(g.from.tMs), v: g.from.tempC }, { s: sec(g.to.tMs), v: g.to.tempC }], yBt, THEME.bt, 1, 4, [4, 4]);
+  }
   poly((S.ror || []).map((p) => ({ s: sec(p.tMs), v: p.ror })), yRor, THEME.ror, 2, 4);
   if (S.projection) {
     const pr = S.projection;

@@ -216,7 +216,7 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
       ${row('入豆溫', num(p.charge.tempC, ' °C'))}
       ${row('回溫點', tv(p.tp))}
       ${row(p.dryEnd && p.dryEnd.source === 'marked' ? '轉黃' : '乾燥結束 150°', tv(p.dryEnd))}
-      ${row(p.fc && p.fc.source !== 'marked' ? `一爆（估 ${FC_EST_C}°）` : '一爆', tv(p.fc))}
+      ${row(p.fc && p.fc.source !== 'marked' ? `一爆（估 ${p.fc.estC ?? FC_EST_C}°）` : '一爆', tv(p.fc))}
       ${p.sc ? row('二爆', tv(p.sc)) : ''}
       ${row('下豆', tv(p.drop))}
       ${row('發展', p.devSec != null ? `${fmtMmSs(p.devSec)} · ${p.dtrPct.toFixed(1)}% · ΔT ${num(p.devDeltaC, '°')}` : '—')}

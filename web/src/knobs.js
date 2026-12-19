@@ -32,6 +32,18 @@ export function knobMarks(events) {
   return effectiveEvents(events).filter(isKnobEvent).map((ev) => ({ tMs: ev.press_ms, kind: ev.event, value: Number(ev.value) }));
 }
 
+// Was the heat turned down after fromMs? (a logged heat setting lower than the one in
+// effect before it). Unknown earlier setting: a logged setting under 100 counts as a cut.
+export function heatCutAfter(events, fromMs) {
+  let cur = null;
+  for (const m of knobMarks(events)) {
+    if (m.kind !== 'heat') continue;
+    if (m.tMs > fromMs && (cur === null ? m.value < 100 : m.value < cur)) return true;
+    cur = m.value;
+  }
+  return false;
+}
+
 // Snap any value onto the knob's scale.
 export function snapKnob(kind, v) {
   const k = KNOBS[kind];
