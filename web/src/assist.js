@@ -12,6 +12,7 @@ import { renderStepper, renderPhaseBar, renderSuggestion, renderSummary } from '
 import { knobMarks, heatCutAfter } from './knobs.js';
 import { hint, holdHint, autoCrack } from './hints.js';
 import { batchHasBean } from './beantag.js';
+import { crossingAfter } from './gapfill.js';
 import { extractBatches } from './roast.js';
 
 const PLAN_KEY = 'el600.plan';
@@ -179,8 +180,7 @@ export class LiveAssist {
     const tp = charged && this.detector.tp && this.detector.tp.tMs > r.chargeMs ? this.detector.tp : null;
     let dryEndAuto = null;
     if (charged && tp && r.yellowMs === null) {
-      const s = vis.find((x) => x.tMs > tp.tMs && x.status === 'ok' && x.tempC >= DRY_END_C);
-      if (s) dryEndAuto = { tMs: s.tMs, tempC: s.tempC };
+      dryEndAuto = crossingAfter(vis, tp.tMs, DRY_END_C);
     }
     // Untapped marks are estimated, so a forgotten tap never switches anything off.
     const calib = this.d.getCalib ? this.d.getCalib() : null;

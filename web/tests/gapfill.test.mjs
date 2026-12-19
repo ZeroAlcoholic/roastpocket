@@ -142,3 +142,21 @@ test('bridge stays inside the gap: RoR just after a gap, one missed reading, cha
   assert.equal(computeProfile(dr, ev).drop.tempC, null);
   assert.equal(clean.charge.tempC !== null && clean.drop.tempC !== null, true);
 });
+
+test('crossing inside a bridged gap is read off the bridge; no gap or too long a gap: first reading', async () => {
+  const { crossingAfter } = await import('../src/gapfill.js');
+  const mk = (pts) => pts.map(([t, c]) => ({ tMs: t * 1000, status: c === null ? 'timeout' : 'ok', tempC: c }));
+  // 180 °C at 100 s, back at 200 °C at 200 s: 186 °C is crossed at 130 s on the bridge.
+  const gap = mk([[99, 179.9], [100, 180], [101, null], [199, null], [200, 200], [201, 200.2]]);
+  assert.deepEqual(crossingAfter(gap, 0, 186), { tMs: 130000, tempC: 186 });
+  // No gap: the first reading at or above.
+  const plain = mk([[1, 185], [2, 186.4], [3, 187]]);
+  assert.deepEqual(crossingAfter(plain, 0, 186), { tMs: 2000, tempC: 186.4 });
+  // A gap longer than a bridge: the first reading after it, as before.
+  const long = mk([[0, 180], [400, 200]]);
+  assert.deepEqual(crossingAfter(long, -1, 186), { tMs: 400000, tempC: 200 });
+  // Never before fromMs, never after untilMs.
+  assert.deepEqual(crossingAfter(gap, 150000, 186), { tMs: 200000, tempC: 200 });
+  assert.equal(crossingAfter(gap, 0, 186, { untilMs: 150000 }), null);
+  assert.equal(crossingAfter(plain, 0, 300), null);
+});

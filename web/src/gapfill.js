@@ -43,6 +43,28 @@ export function bridgedRorAt(samples, tMs, maxMs = BRIDGE_MAX_MS) {
   return ((a.after.tempC - a.before.tempC) / (a.after.tMs - a.before.tMs)) * 60000;
 }
 
+// When the temperature first reaches thrC after fromMs (and by untilMs): { tMs, tempC } or
+// null. A crossing inside a bridged gap is read off the bridge; taking the first reading
+// after the gap instead would place it up to BRIDGE_MAX_MS late (an untapped first crack
+// during a USB gap).
+export function crossingAfter(samples, fromMs, thrC, { untilMs = Infinity, maxMs = BRIDGE_MAX_MS } = {}) {
+  let prev = null;
+  for (const s of samples) {
+    if (!good(s)) continue;
+    if (s.tMs > untilMs) return null;
+    if (s.tMs > fromMs && s.tempC >= thrC) {
+      const span = prev ? s.tMs - prev.tMs : 0;
+      if (prev && prev.tempC < thrC && span > READ_STEP_MS && span <= maxMs) {
+        const tMs = Math.round(prev.tMs + ((thrC - prev.tempC) / (s.tempC - prev.tempC)) * span);
+        if (tMs > fromMs) return { tMs, tempC: thrC };
+      }
+      return { tMs: s.tMs, tempC: s.tempC };
+    }
+    prev = s;
+  }
+  return null;
+}
+
 // Every gap in samples that is bridged: [{ from: {tMs, tempC}, to: {tMs, tempC} }].
 export function gapBridges(samples, maxMs = BRIDGE_MAX_MS) {
   const out = [];

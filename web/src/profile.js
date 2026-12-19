@@ -13,7 +13,7 @@
 // WCRC Roast Plan scoring follows the 2023 WCRC Rules §8.1–8.3.
 
 import { olsRorSeries } from './ror.js';
-import { bridgedTempAt, bridgedRorAt, BRIDGE_MAX_MS, READ_STEP_MS } from './gapfill.js';
+import { bridgedTempAt, bridgedRorAt, crossingAfter, BRIDGE_MAX_MS, READ_STEP_MS } from './gapfill.js';
 
 export const DRY_END_C = 150;
 // First crack untapped: the finished batch still gets its development numbers, from the
@@ -192,14 +192,14 @@ export function computeProfile(samples, events, extra = {}) {
   if (events.yellowMs !== null && events.yellowMs !== undefined) {
     out.dryEnd = { sec: rel(events.yellowMs), tempC: r1(tempAt(events.yellowMs)), source: 'marked' };
   } else if (tp) {
-    const s = ok.find((x) => x.tMs > tp.tMs && x.tempC >= DRY_END_C && x.tMs <= tpEnd);
+    const s = crossingAfter(ok, tp.tMs, DRY_END_C, { untilMs: tpEnd });
     if (s) out.dryEnd = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${DRY_END_C}` };
   }
   if (events.crackMs !== null && events.crackMs !== undefined) {
     out.fc = { sec: rel(events.crackMs), tempC: r1(tempAt(events.crackMs)), source: 'marked' };
   } else if (out.complete && tp) {
     const fcEstC = Number(extra.fcEstC) || FC_EST_C;
-    const s = ok.find((x) => x.tMs > tp.tMs && x.tempC >= fcEstC);
+    const s = crossingAfter(ok, tp.tMs, fcEstC);
     if (s) out.fc = { sec: rel(s.tMs), tempC: r1(s.tempC), source: `bt>=${fcEstC}`, estC: fcEstC };
   }
   if (events.crack2Ms !== null && events.crack2Ms !== undefined) {

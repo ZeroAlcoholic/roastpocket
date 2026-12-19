@@ -8,6 +8,7 @@
 // Pure: hint() is a function of its inputs; holding a hint on screen is the caller's job.
 
 import { SHAPE } from './profile.js';
+import { crossingAfter } from './gapfill.js';
 
 // The roaster acts on a hint one minute ahead: first crack comes within this.
 export const FC_SOON_SEC = 60;
@@ -26,10 +27,7 @@ export const CRASH_UNTIL_FC_SEC = 120;
 // timing and hints run on it, marked ≈; a tap at any time replaces it. Nothing is recorded.
 export function autoCrack(samples, { tpMs, fcC }) {
   if (tpMs === null || tpMs === undefined || !(fcC > 0)) return null;
-  for (const s of samples) {
-    if (s.tMs > tpMs && s.status === 'ok' && typeof s.tempC === 'number' && s.tempC >= fcC) return { tMs: s.tMs, tempC: s.tempC };
-  }
-  return null;
+  return crossingAfter(samples, tpMs, fcC);
 }
 
 // ror: [{ tMs, ror|null }] (olsRorSeries), oldest first.
