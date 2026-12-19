@@ -21,6 +21,7 @@ const EVENT_LABEL = { charge: '入豆', tp: '回溫', dryEnd: '轉黃', fc: '一
 //   samples, ror (olsRorSeries output), nowMs
 //   chargeMs, dryEndMs, fcMs, scMs, dropMs (confirmed, session ms) - any may be null
 //   tp: { tMs, tempC } | null; dryEndAuto: { tMs, tempC } | null (150 °C crossing)
+//   fcAuto: { tMs, tempC } | null (untapped first crack at this probe's crack temperature)
 //   pending: [{ type, tMs, tempC }] detector suggestions awaiting a tap
 //   ref: { bt: [{sec,tempC}], ror: [{sec,ror}], label } | null
 //   targetDropC, targetChargeC, targetChargeLabel (default 目標入豆), rorNow, cursorSec
@@ -73,6 +74,9 @@ export function buildChartModel(o) {
     if (o.dryEndMs != null) lab('dryEnd', o.dryEndMs, tempAt(o.dryEndMs));
     else if (o.dryEndAuto) lab('dryEnd', o.dryEndAuto.tMs, o.dryEndAuto.tempC, false, true);
     if (o.fcMs != null) lab('fc', o.fcMs, tempAt(o.fcMs));
+    else if (o.fcAuto) lab('fc', o.fcAuto.tMs, o.fcAuto.tempC, false, true);
+    // Phases run on the tapped first crack, else on its estimate (hints.js autoCrack).
+    const fcAt = o.fcMs ?? (o.fcAuto ? o.fcAuto.tMs : null);
     if (o.scMs != null) lab('sc', o.scMs, tempAt(o.scMs));
     if (o.dropMs != null) lab('drop', o.dropMs, tempAt(o.dropMs, false));
 
@@ -81,8 +85,8 @@ export function buildChartModel(o) {
     if (deMs !== null) {
       const de = rel(deMs);
       phases.push({ fromSec: 0, toSec: de, label: `${fmtMmSs(de)}·${pct(0, de)}%` });
-      if (o.fcMs != null) {
-        const fc = rel(o.fcMs);
+      if (fcAt != null) {
+        const fc = rel(fcAt);
         phases.push({ fromSec: de, toSec: fc, label: `${fmtMmSs(fc - de)}·${pct(de, fc)}%` });
         phases.push({ fromSec: fc, toSec: nowSec, label: `${fmtMmSs(nowSec - fc)}·${pct(fc, nowSec)}%` });
       } else {

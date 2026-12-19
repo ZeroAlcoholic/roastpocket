@@ -21,6 +21,17 @@ export const FLICK_AFTER_FC_SEC = 45;
 // Crash check window after first crack.
 export const CRASH_UNTIL_FC_SEC = 120;
 
+// First crack not tapped: the first reading after the turning point at this probe's
+// first-crack temperature (the same rule as the archive's estimate, profile.js). Live
+// timing and hints run on it, marked ≈; a tap at any time replaces it. Nothing is recorded.
+export function autoCrack(samples, { tpMs, fcC }) {
+  if (tpMs === null || tpMs === undefined || !(fcC > 0)) return null;
+  for (const s of samples) {
+    if (s.tMs > tpMs && s.status === 'ok' && typeof s.tempC === 'number' && s.tempC >= fcC) return { tMs: s.tMs, tempC: s.tempC };
+  }
+  return null;
+}
+
 // ror: [{ tMs, ror|null }] (olsRorSeries), oldest first.
 function rorAt(ror, tMs, tolMs = 3000) {
   let best = null;
@@ -106,12 +117,18 @@ export function hint(o) {
 }
 
 // Keeps a hint on screen for holdMs after its condition last held, so a value hovering on
-// a threshold does not blink the line every second. A tap that moves the roast on (yellow,
+// a threshold does not blink the line every second. While held, only an equally or more
+// urgent hint replaces it: RoR noise around a threshold (一爆約 60 秒 / 準備降火, 到下豆溫 /
+// 距下豆) must not flip the line back and forth. A tap that moves the roast on (yellow,
 // first crack) ends the hold at once: "一爆約 50 秒" must not outlive the crack it announced.
 // state: { key, text, untilMs, stage } | null; stage: any value that changes with those taps.
 export const HOLD_MS = 8000;
+// 到下豆溫 ranks first: it is the one that must not wait for a held hint to time out.
+const RANK = { drop: 7, stall: 6, crash: 6, flick: 6, toDrop: 4, bump: 3, fcSoon: 2, cutHeat: 1, dry: 0 };
 export function holdHint(state, next, nowMs, stage = '', holdMs = HOLD_MS) {
-  if (next) return { key: next.key, text: next.text, untilMs: nowMs + holdMs, stage };
-  if (state && nowMs < state.untilMs && state.stage === stage) return state;
-  return null;
+  const held = state && nowMs < state.untilMs && state.stage === stage ? state : null;
+  if (next && (!held || next.key === held.key || (RANK[next.key] ?? 0) >= (RANK[held.key] ?? 0))) {
+    return { key: next.key, text: next.text, untilMs: nowMs + holdMs, stage };
+  }
+  return held;
 }

@@ -18,6 +18,11 @@ export function beanTagModel({ batch, selected, catalog }) {
   return { name, process };
 }
 
+// Was a bean chosen for this batch ({ beanId, beanName } from extractBatches)?
+export function batchHasBean(b) {
+  return !!b && (!!b.beanId || (!!b.beanName && b.beanName !== '臨時豆'));
+}
+
 export function renderBeanTag(el, model) {
   const key = model ? `${model.name}\n${model.process}` : '';
   if (el.dataset.key === key) return;

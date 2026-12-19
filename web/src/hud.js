@@ -21,9 +21,10 @@ export function saveState({ active, savedSlot, nextSlot }) {
 // Line under the big temperature: missing-reading age when stale; after first crack the
 // time since it (the coach line is hidden while roasting, the phase bar is too narrow
 // right after the crack); else outdoor air.
-export function heroSubline({ latestOk, lastOk, nowSec, ambientText, sinceFcSec = null }) {
+// fcApprox: first crack not tapped, counted from its estimate (≈; a tap corrects it).
+export function heroSubline({ latestOk, lastOk, nowSec, ambientText, sinceFcSec = null, fcApprox = false }) {
   if (latestOk) {
-    if (sinceFcSec !== null) return `一爆後 ${fmtClock(sinceFcSec)}`;
+    if (sinceFcSec !== null) return `一爆後${fcApprox ? '≈' : ''} ${fmtClock(sinceFcSec)}`;
     return ambientText ? `室外 ${ambientText}` : '';
   }
   if (lastOk) {

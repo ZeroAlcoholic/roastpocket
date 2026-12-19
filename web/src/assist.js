@@ -10,7 +10,8 @@ import { buildChartModel } from './roastview.js';
 import { buildScene, paintCanvas } from './chart.js';
 import { renderStepper, renderPhaseBar, renderSuggestion, renderSummary } from './livepanel.js';
 import { knobMarks, heatCutAfter } from './knobs.js';
-import { hint, holdHint } from './hints.js';
+import { hint, holdHint, autoCrack } from './hints.js';
+import { batchHasBean } from './beantag.js';
 import { extractBatches } from './roast.js';
 
 const PLAN_KEY = 'el600.plan';
@@ -58,6 +59,8 @@ export class LiveAssist {
     this.lastSummaryBatch = 0;
     this.summaryShownMs = null;
     this.hintState = null;
+    this.fcAuto = null;
+    this.buzzed = new Set();
     this._bindCursor();
   }
 
@@ -70,6 +73,7 @@ export class LiveAssist {
     this.lastSummaryBatch = 0;
     this.summaryShownMs = null;
     this.hintState = null;
+    this.fcAuto = null;
     this.d.$('summaryCard').classList.add('hidden');
   }
 
@@ -178,6 +182,10 @@ export class LiveAssist {
       const s = vis.find((x) => x.tMs > tp.tMs && x.status === 'ok' && x.tempC >= DRY_END_C);
       if (s) dryEndAuto = { tMs: s.tMs, tempC: s.tempC };
     }
+    // Untapped marks are estimated, so a forgotten tap never switches anything off.
+    const calib = this.d.getCalib ? this.d.getCalib() : null;
+    this.fcAuto = charged && tp && r.crackMs === null && calib ? autoCrack(vis, { tpMs: tp.tMs, fcC: calib.fcC }) : null;
+    const fcMs = charged ? (r.crackMs ?? (this.fcAuto ? this.fcAuto.tMs : null)) : null;
 
     // Chart (device-pixel sharp, sized to its box).
     const canvas = $('curveCanvas');
@@ -195,6 +203,7 @@ export class LiveAssist {
       chargeMs: charged ? r.chargeMs : null,
       dryEndMs: charged ? r.yellowMs : null,
       fcMs: charged ? r.crackMs : null,
+      fcAuto: this.fcAuto,
       scMs: charged ? r.crack2Ms : null,
       dropMs: null,
       tp,
@@ -221,7 +230,7 @@ export class LiveAssist {
     } else {
       pulse.classList.add('hidden');
     }
-    this._paintHint({ charged, r, samples, ror, tp, nowMs });
+    this._paintHint({ charged, r, samples, ror, tp, nowMs, fcMs, calib });
 
     // Flow stepper + phase bar.
     const nowSec = charged ? (nowMs - r.chargeMs) / 1000 : null;
@@ -233,6 +242,7 @@ export class LiveAssist {
       dryEndSec: charged && r.yellowMs !== null ? (r.yellowMs - r.chargeMs) / 1000 : null,
       dryEndAuto: dryEndAuto ? (dryEndAuto.tMs - r.chargeMs) / 1000 : null,
       fcSec: charged && r.crackMs !== null ? (r.crackMs - r.chargeMs) / 1000 : null,
+      fcAuto: this.fcAuto ? (this.fcAuto.tMs - r.chargeMs) / 1000 : null,
       dropped: false,
       nowSec
     });
@@ -243,7 +253,7 @@ export class LiveAssist {
     renderPhaseBar($('phaseBar'), charged ? {
       totalSec: nowSec,
       deSec: deMs !== null && charged ? (deMs - r.chargeMs) / 1000 : null,
-      fcSec: r.crackMs !== null ? (r.crackMs - r.chargeMs) / 1000 : null,
+      fcSec: fcMs !== null ? (fcMs - r.chargeMs) / 1000 : null,
       targetDtr: this.plan.targetDtr,
       dropped: false,
       tempC: samples.length && samples[samples.length - 1].status === 'ok' ? samples[samples.length - 1].tempC : undefined
@@ -277,23 +287,29 @@ export class LiveAssist {
 
   // Live hint in the lower right of the BT panel. Targets: the planned drop temperature, else
   // the same bean's last drop on this phone; event temperatures from this probe's taps.
-  _paintHint({ charged, r, samples, ror, tp, nowMs }) {
+  _paintHint({ charged, r, samples, ror, tp, nowMs, fcMs, calib }) {
     const chip = this.d.$('hintChip');
     const last = samples.length ? samples[samples.length - 1] : null;
     let next = null;
     if (charged && last && last.status === 'ok') {
-      const calib = this.d.getCalib ? this.d.getCalib() : null;
       if (calib) {
         const live = extractBatches(r.events).slice(-1)[0];
         const bean = live ? live.beanName : '';
         const targetDropC = this.plan.targetDropC || (bean && calib.lastDropByBean[bean]) || null;
         next = hint({
-          nowMs: last.tMs, btC: last.tempC, ror, tp, chargeMs: r.chargeMs, yellowMs: r.yellowMs, crackMs: r.crackMs,
+          nowMs: last.tMs, btC: last.tempC, ror, tp, chargeMs: r.chargeMs, yellowMs: r.yellowMs, crackMs: fcMs,
           fcC: calib.fcC, dryC: calib.dryC, targetDropC, heatCutSince: (ms) => heatCutAfter(r.events, ms)
         });
       }
     }
-    this.hintState = charged ? holdHint(this.hintState, next, nowMs, `${r.yellowMs}|${r.crackMs}`) : null;
+    this.hintState = charged ? holdHint(this.hintState, next, nowMs, `${r.yellowMs}|${fcMs}`) : null;
+    // Each kind of hint buzzes once per batch: the roaster watches the beans, not the screen,
+    // and a hint that comes back must not buzz again.
+    if (!charged) this.buzzed = new Set();
+    else if (this.hintState && !this.buzzed.has(this.hintState.key)) {
+      this.buzzed.add(this.hintState.key);
+      if (navigator.vibrate) { try { navigator.vibrate(60); } catch (_e) { /* no vibrator */ } }
+    }
     const bt = this.scene && this.scene.panels && this.scene.panels.bt;
     if (!this.hintState || !bt) { chip.classList.add('hidden'); return; }
     chip.textContent = this.hintState.text;
@@ -321,7 +337,14 @@ export class LiveAssist {
     }
     const session = this.d.getSession();
     const amb = session && session.ambient ? session.ambient[batch.batch] : null;
-    renderSummary(this.d.$('summaryCard'), p, { title: `第 ${batch.batch} 鍋 · ${batch.beanName || batch.beanId || '未指定豆款'}`, refDelta, detectedNote: notes.join('、'), ambient: amb });
+    // The bean can be set (forgotten before the charge) or changed (a wrong or stale pick)
+    // from the summary, with the bean chosen in the bean list.
+    const named = batchHasBean(batch);
+    renderSummary(this.d.$('summaryCard'), p, {
+      title: `第 ${batch.batch} 鍋 · ${named ? batch.beanName || batch.beanId : '未指定豆款'}`, refDelta, detectedNote: notes.join('、'), ambient: amb,
+      onNameBean: this.d.nameBatch ? () => this.d.nameBatch(batch.batch) : null,
+      nameBeanLabel: named ? '改豆款' : '補記豆款'
+    });
     this.lastSummaryBatch = batch.batch;
     this.summaryShownMs = this.d.nowMs();
     return p;

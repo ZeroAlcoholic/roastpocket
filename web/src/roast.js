@@ -161,6 +161,8 @@ export class RoastStateMachine {
     // Second crack only after first crack (the same button records both, in that order).
     if (type === 'crack2') return this.live && this.crackMs !== null && this.crack2Ms === null && confirmMs - this.crackMs >= CRACK2_MIN_GAP_MS;
     if (type === 'heat' || type === 'air') return true;
+    // Bean named after the charge (forgotten before it): for the live or last batch.
+    if (type === 'bean') return this.batch > 0;
     return false;
   }
 
@@ -313,6 +315,12 @@ export function extractBatches(events) {
     else if (ev.event === 'crack2') b.crack2 = ev;
     else if (ev.event === 'drop') b.drop = ev;
     else if (ev.event === 'heat' || ev.event === 'air') b.adjustments.push(ev);
+    else if (ev.event === 'bean') {
+      // Named after the charge: the batch takes this bean (and weight, when given).
+      b.beanId = ev.bean_id || '';
+      b.beanName = ev.bean_name || '';
+      if (ev.in_g) b.inG = ev.in_g;
+    }
   }
   return Array.from(byBatch.values()).sort((a, b) => a.batch - b.batch);
 }

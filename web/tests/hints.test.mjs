@@ -46,7 +46,9 @@ test('each shape gets its hint: crash, flick, stall, RoR rising before first cra
   assert.ok(hintsOver('midbump').seen.has('bump'));
 });
 
-test('shape hints after first crack need the first-crack tap; without it they stay silent', () => {
+// The rules themselves need a first-crack time; the app passes the tapped crack or, when it
+// was forgotten, its estimate (hints.js autoCrack, forgiving.test.mjs).
+test('shape hints after first crack need a first-crack time; with none they stay silent', () => {
   const { seen } = hintsOver('crash', { tapFc: false });
   assert.ok(!seen.has('crash') && !seen.has('flick') && !seen.has('stall'));
 });
@@ -75,12 +77,20 @@ test('every hint text is at most 10 characters', () => {
   }
 });
 
-test('hold: a hint stays HOLD_MS after its condition ends, then goes; a new one replaces it', () => {
+test('hold: a hint stays HOLD_MS after its condition ends; only an as urgent one replaces it meanwhile', () => {
   let st = holdHint(null, { key: 'crash', text: 'a' }, 1000);
   assert.equal(holdHint(st, null, 1000 + HOLD_MS - 1).key, 'crash');
   assert.equal(holdHint(st, null, 1000 + HOLD_MS), null);
-  st = holdHint(st, { key: 'drop', text: 'b' }, 2000);
-  assert.equal(st.key, 'drop');
+  assert.equal(holdHint(st, { key: 'toDrop', text: 'b' }, 2000).key, 'crash', 'less urgent waits');
+  assert.equal(holdHint(st, { key: 'toDrop', text: 'b' }, 1000 + HOLD_MS).key, 'toDrop', 'after the hold it shows');
+  assert.equal(holdHint(st, { key: 'drop', text: '到下豆溫' }, 2000).key, 'drop', 'drop temperature never waits');
+  assert.equal(holdHint(holdHint(null, { key: 'drop', text: 'd' }, 0), { key: 'crash', text: 'a' }, 1000).key, 'drop', 'and is not pushed out');
+  // Noise around a threshold: 一爆約 60 秒 does not fall back to 準備降火 and return.
+  const fs = holdHint(null, { key: 'fcSoon', text: '一爆約 60 秒' }, 0);
+  assert.equal(holdHint(fs, { key: 'cutHeat', text: '準備降火' }, 1000).key, 'fcSoon');
+  assert.equal(holdHint(fs, { key: 'fcSoon', text: '一爆約 50 秒' }, 1000).text, '一爆約 50 秒', 'same hint updates');
+  st = holdHint(st, { key: 'flick', text: 'c' }, 2000);
+  assert.equal(st.key, 'flick', 'as urgent replaces');
   // A tap (new stage) ends the hold at once.
   const fc = holdHint(null, { key: 'fcSoon', text: '一爆約 50 秒' }, 1000, 'pre');
   assert.equal(holdHint(fc, null, 2000, 'pre').key, 'fcSoon');

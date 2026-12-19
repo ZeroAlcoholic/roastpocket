@@ -25,14 +25,16 @@ export function renderStepper(el, st) {
     { key: 'charge', name: '入豆', done: st.charged, time: st.charged ? '0:00' : '' },
     { key: 'tp', name: '回溫點', done: st.tpSec != null, time: st.tpSec != null ? fmtMmSs(st.tpSec) : '自動' },
     { key: 'yellow', name: '轉黃', done: st.dryEndSec != null, time: st.dryEndSec != null ? fmtMmSs(st.dryEndSec) : (st.dryEndAuto != null ? `150° ${fmtMmSs(st.dryEndAuto)}` : '') },
-    { key: 'crack', name: '一爆', done: st.fcSec != null, time: st.fcSec != null ? fmtMmSs(st.fcSec) : '' },
+    { key: 'crack', name: '一爆', done: st.fcSec != null, time: st.fcSec != null ? fmtMmSs(st.fcSec) : (st.fcAuto != null ? `≈${fmtMmSs(st.fcAuto)}` : '') },
     { key: 'drop', name: '下豆', done: st.dropped, time: st.dropped && st.nowSec != null ? fmtMmSs(st.nowSec) : '' }
   ];
   let next = null;
   if (st.sessionOpen) {
     if (!st.live) next = 'charge';
-    else if (st.fcSec == null && st.dryEndSec == null) next = st.tpSec == null ? 'tp' : 'yellow';
-    else if (st.fcSec == null) next = 'crack';
+    // An estimated mark (150 °C yellow, first crack at this probe's temperature) moves the
+    // highlight on: a forgotten tap must not keep pointing back at itself.
+    else if (st.fcSec == null && st.dryEndSec == null && st.dryEndAuto == null) next = st.tpSec == null ? 'tp' : 'yellow';
+    else if (st.fcSec == null && st.fcAuto == null) next = 'crack';
     else next = 'drop';
   }
   const html = steps.map((s) => {
@@ -195,7 +197,8 @@ function phaseRibbon(ph) {
   return `<div class="ribbon" aria-hidden="true">${parts.map(([k, x]) => `<span class="pb-seg ${k}" style="width:${x.pct.toFixed(1)}%"><em>${x.pct >= 12 ? `${x.pct.toFixed(0)}%` : ''}</em></span>`).join('')}</div>`;
 }
 
-export function renderSummary(el, p, { title, refDelta = null, detectedNote = '', ambient = null } = {}) {
+// onNameBean: a button (nameBeanLabel: 補記豆款 / 改豆款) that sets the batch's bean.
+export function renderSummary(el, p, { title, refDelta = null, detectedNote = '', ambient = null, onNameBean = null, nameBeanLabel = '補記豆款' } = {}) {
   if (!p) {
     el.classList.add('hidden');
     return;
@@ -206,7 +209,7 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
     ? `<tr><th>${name}</th><td>${fmtMmSs(x.sec)}</td><td>${x.pct.toFixed(0)}%</td><td>${num(x.deltaC, '°')}</td><td>${num(x.ror)}</td></tr>`
     : `<tr><th>${name}</th><td colspan="4">—</td></tr>`);
   el.innerHTML = `
-    <div class="sum-head"><h3>${esc(title || '本鍋摘要')}</h3><button class="btn-sm sum-close" type="button">收合</button></div>
+    <div class="sum-head"><h3>${esc(title || '本鍋摘要')}</h3>${onNameBean ? `<button class="btn-sm ${nameBeanLabel === '補記豆款' ? 'primary ' : ''}sum-bean" type="button">${esc(nameBeanLabel)}</button>` : ''}<button class="btn-sm sum-close" type="button">收合</button></div>
     <div class="kpis">
       ${summaryKpis(p).map(([l, v, s]) => kpi(l, v, s)).join('')}
     </div>
@@ -230,4 +233,5 @@ export function renderSummary(el, p, { title, refDelta = null, detectedNote = ''
     <table class="phases"><thead><tr><th>階段</th><th>時間</th><th>占比</th><th>ΔT</th><th>升溫率</th></tr></thead>
       <tbody>${phaseRow('乾燥', ph.drying)}${phaseRow('梅納', ph.maillard)}${phaseRow('發展', ph.development)}</tbody></table>`;
   el.querySelector('.sum-close').onclick = () => el.classList.add('hidden');
+  if (onNameBean) el.querySelector('.sum-bean').onclick = onNameBean;
 }

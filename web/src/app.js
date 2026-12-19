@@ -153,12 +153,34 @@ function releaseWakeLock() {
 
 let catalogBeans = [];
 
+// The bean and weight chosen last stay chosen across page loads: a reload must not turn the
+// next batch into 臨時豆 behind the roaster's back.
+const BEAN_PICK_KEY = 'el600.beanPick';
+// Only a pick made today: yesterday's bean chosen silently would put the wrong bean in the
+// record (and the bean list would not ask).
+function loadBeanPick() {
+  try {
+    const v = JSON.parse(localStorage.getItem(BEAN_PICK_KEY) || 'null');
+    return v && typeof v.id === 'string' && v.day === new Date().toDateString() ? v : null;
+  } catch (_e) {
+    return null;
+  }
+}
+function saveBeanPick() {
+  const sel = $('beanSelect');
+  const opt = sel.options[sel.selectedIndex];
+  localStorage.setItem(BEAN_PICK_KEY, JSON.stringify({
+    id: sel.value || '', name: (opt && opt.dataset.name) || '', text: opt ? opt.textContent : '', g: $('inGram').value, day: new Date().toDateString()
+  }));
+}
+
 function populateCatalog(beans) {
   catalogBeans = beans || [];
   const sel = $('beanSelect');
-  const prev = sel.value;
-  const prevOpt = prev ? sel.options[sel.selectedIndex] : null;
-  const kept = prevOpt ? { name: prevOpt.dataset.name || '', text: prevOpt.textContent } : null;
+  const saved = sel.value ? null : loadBeanPick();
+  const prev = sel.value || (saved ? saved.id : '');
+  const prevOpt = sel.value ? sel.options[sel.selectedIndex] : null;
+  const kept = prevOpt ? { name: prevOpt.dataset.name || '', text: prevOpt.textContent } : (saved && saved.id ? { name: saved.name, text: saved.text } : null);
   sel.innerHTML = '';
   const adhoc = document.createElement('option');
   adhoc.value = '';
@@ -443,8 +465,10 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
     pressMs,
     confirmMs,
     utcMs: Date.now(),
-    beanId: type === 'charge' ? bean.beanId : '',
-    beanName: type === 'charge' ? bean.beanName : '',
+    beanId: type === 'charge' || type === 'bean' ? bean.beanId : '',
+    beanName: type === 'charge' || type === 'bean' ? bean.beanName : '',
+    // A bean set after the charge keeps the batch's weight: the weight box may already
+    // hold the next batch's.
     inG: type === 'charge' ? bean.inG : null,
     value,
     note
@@ -478,13 +502,14 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
     heat: `火力 → ${value}`,
     air: `風門 → ${value}`,
     undo: '已撤回最近一次標記',
+    bean: `第 ${ev.batch} 鍋豆款 → ${bean.beanName}`,
     end: '場次已結束，正在封存…'
   };
   setStatus(labelMap[type] || '已記錄');
 
   assist.syncRoast();
   // Calibration first: the summary card below uses the session's untapped-crack estimate.
-  if (type === 'drop' || type === 'undo') {
+  if (type === 'drop' || type === 'undo' || type === 'bean') {
     refreshLiveCalib();
     const fc = currentCalib().fcC;
     if (session.fcEstC !== fc) {
@@ -496,6 +521,11 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
     const done = extractBatches(roast.events).find((b) => b.batch === ev.batch);
     assist.showSummary(done);
     assist.snapshotReference(ev.batch);
+  }
+  // The open summary follows a bean set or taken back.
+  if ((type === 'bean' || type === 'undo') && !roast.live && !$('summaryCard').classList.contains('hidden')) {
+    const done = extractBatches(roast.events).filter((b) => b.drop).pop();
+    if (done) assist.showSummary(done);
   }
   if (type === 'charge') {
     $('summaryCard').classList.add('hidden');
@@ -706,13 +736,16 @@ function paintUi() {
   btEl.classList.toggle('stale', !latestOk);
   const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
   const subNowSec = session ? (performance.now() - session.originMono) / 1000 : 0;
-  const sinceFcSec = roast.live && roast.crackMs !== null ? Math.max(0, subNowSec - roast.crackMs / 1000) : null;
+  const fcAuto = roast.live && roast.crackMs === null && assist.fcAuto ? assist.fcAuto : null;
+  const fcAtMs = roast.live ? (roast.crackMs ?? (fcAuto ? fcAuto.tMs : null)) : null;
+  const sinceFcSec = fcAtMs !== null ? Math.max(0, subNowSec - fcAtMs / 1000) : null;
   $('btSub').textContent = heroSubline({
     latestOk,
     lastOk: lastOkSample && session ? { tSec: lastOkSample.tMs / 1000, tempC: lastOkSample.tempC } : null,
     nowSec: subNowSec,
     ambientText: amb ? formatAmbient(amb) : '',
-    sinceFcSec
+    sinceFcSec,
+    fcApprox: !!fcAuto
   });
   $('btSub').classList.toggle('fc', latestOk && sinceFcSec !== null);
 
@@ -745,6 +778,9 @@ function paintUi() {
 
   // Button states
   const active = !!session;
+  // No bean chosen before a charge: the bean list is the next thing to set (same gold as the
+  // next-step button). A batch without a bean has no same-bean target or comparison.
+  $('beanSelect').classList.toggle('need', active && !roast.live && !$('beanSelect').value && catalogBeans.length > 0);
   $('btnYellow').disabled = !active || !roast.live || roast.yellowMs !== null || roast.crackMs !== null;
   // One button for both cracks: 一爆 until first crack is marked, then 二爆.
   const crackType = nextCrackType(roast);
@@ -919,6 +955,17 @@ async function boot() {
     getSession: () => session,
     getCalib: () => currentCalib(),
     getSelectedBean: () => selectedBean().beanName,
+    // 補記豆款 on the summary: the bean chosen in the bean bar goes to that batch.
+    nameBatch: (batchNo) => {
+      if (!session || batchNo !== roast.batch) return;
+      const bean = selectedBean();
+      if (!bean.beanId) {
+        setStatus('先在豆款選單選豆，再按補記豆款');
+        $('beanSelect').focus();
+        return;
+      }
+      recordHumanEvent('bean', { pressMono: performance.now(), confirmMono: performance.now() });
+    },
     nowMs: () => (session ? Math.max(0, performance.now() - session.originMono) : 0),
     // A tapped suggestion is recorded as a human event at the detected moment.
     record: (type, tMs, note) => {
@@ -982,6 +1029,9 @@ async function boot() {
   $('btnConnect').onclick = handleConnectClick;
   $('btnStartSession').onclick = startSession;
   $('btnYellow').onclick = () => recordHumanEvent('yellow', { pressMono: performance.now(), confirmMono: performance.now() });
+  $('beanSelect').addEventListener('change', () => { saveBeanPick(); paintUi(); });
+  $('inGram').addEventListener('change', saveBeanPick);
+  { const pick = loadBeanPick(); if (pick && Number(pick.g) > 0) $('inGram').value = pick.g; }
   // Between batches the coach line, or the 下豆後 timer (the coach line is hidden in
   // landscape), reopens the last batch summary; it hides itself after a while.
   const reopenSummary = () => {

@@ -57,7 +57,7 @@ export function liveCalibRows(batches, cache, profileOf) {
   for (const b of batches || []) {
     if (!b.charge || !b.drop) continue;
     const had = cache && cache.get(b.batch);
-    if (had && had.dropMs === b.drop.press_ms) { next.set(b.batch, had); continue; }
+    if (had && had.dropMs === b.drop.press_ms && had.row.bean_name === (b.beanName || '')) { next.set(b.batch, had); continue; }
     next.set(b.batch, { dropMs: b.drop.press_ms, row: rowFromProfile(b.batch, b.beanName, profileOf(b)) });
   }
   return next;
