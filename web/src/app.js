@@ -21,6 +21,7 @@ import { LiveAssist, loadPlan, savePlan } from './assist.js';
 import { PlausibilityGuard } from './plausibility.js';
 import { AmbientCache, loadLocation, saveLocation, parseLocation, formatAmbient } from './weather.js';
 import { KnobBar, currentKnobs } from './knobs.js';
+import { linkAlert, linkHealthy, LINK_BUZZ, LINK_TEXT, LINK_TEXT_DRILL } from './linkalert.js';
 import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES, PLANT_FC_C } from './plant.js';
 import { LocalStore } from './storage.js';
 import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
@@ -47,6 +48,8 @@ const store = new LocalStore();
 const roast = new RoastStateMachine();
 let usb = null;
 let wakeLock = null;
+let noDeviceSec = 0;
+let lastOkAtMono = null;
 let batteryObj = null;
 
 // Active session runtime state
@@ -70,6 +73,7 @@ let liveCalibRows = new Map();
 const guard = new PlausibilityGuard();
 const ambient = new AmbientCache();
 let frozenShown = false;
+const FROZEN_TEXT = '讀值 45 秒未變，檢查探針';
 
 function vibrate(pattern) {
   if (navigator.vibrate) {
@@ -246,8 +250,20 @@ function updateUsbPill() {
   }
 }
 
+// Takes the link banner down if it is still the one showing (another message written over
+// it stays). A frozen-reading warning it covered comes back: its condition still holds.
+function clearLinkAlert() {
+  const shown = $('alertBanner').textContent;
+  if (shown === LINK_TEXT || shown === LINK_TEXT_DRILL) setAlert(frozenShown ? FROZEN_TEXT : '');
+}
+
 async function handleConnectClick() {
   if (simMode) return;
+  // Reading fine: a tap here must not close the link (see linkalert.js linkHealthy).
+  if (session && linkHealthy({ connected: usb && usb.connected, sinceOkMs: lastOkAtMono === null ? null : performance.now() - lastOkAtMono })) {
+    setStatus('EL600 已連線');
+    return;
+  }
   try {
     setAlert('');
     setStatus('正在請求 CH340 USB 授權…');
@@ -328,6 +344,8 @@ async function startSession() {
   nextSlot = 0;
   savedSlot = -1;
   lastOkSample = null;
+  lastOkAtMono = null;
+  noDeviceSec = 0;
   consecutiveFailSec = 0;
   drill = simMode ? newDrill() : null;
   guard.reset();
@@ -397,7 +415,7 @@ async function runSlot() {
     const res = g.status === res0.status ? res0 : { ...res0, status: g.status, tempC: null, reason: g.note };
     if (guard.frozen !== frozenShown) {
       frozenShown = guard.frozen;
-      setAlert(frozenShown ? '讀值 45 秒未變，檢查探針' : '');
+      setAlert(frozenShown ? FROZEN_TEXT : '');
     }
     if (!session || session.sessionId !== activeSession.sessionId) return;
 
@@ -426,6 +444,12 @@ async function runSlot() {
     } else {
       consecutiveFailSec += 1;
     }
+    if (row.status === 'ok') lastOkAtMono = performance.now();
+    const link = linkAlert(noDeviceSec, { status: row.status, live: roast.live, canTap: !simMode });
+    noDeviceSec = link.noDevSec;
+    if (link.entered) setAlert(link.banner);
+    if (link.buzz) vibrate(LINK_BUZZ);
+    if (link.left) clearLinkAlert();
 
     try {
       await store.putSample(row);
@@ -650,6 +674,9 @@ async function finalizeSession(closedBy = '') {
     : session;
   const closing = { store, meta, samples: samples.slice(), events: roast.events.slice() };
   session = null;
+  // No sampling after this: nothing else would take the link banner down.
+  clearLinkAlert();
+  noDeviceSec = 0;
   releaseWakeLock();
   $('controls').classList.add('hidden');
   $('startBar').classList.remove('hidden');

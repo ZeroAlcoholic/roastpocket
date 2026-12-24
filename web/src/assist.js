@@ -303,10 +303,11 @@ export class LiveAssist {
       if (calib) {
         const live = extractBatches(r.events).slice(-1)[0];
         const bean = live ? live.beanName : '';
-        const targetDropC = this.plan.targetDropC || (bean && calib.lastDropByBean[bean]) || null;
+        const lastDropC = (bean && calib.lastDropByBean[bean]) || null;
+        const targetDropC = this.plan.targetDropC || lastDropC;
         next = hint({
           nowMs: last.tMs, btC: last.tempC, ror, tp, chargeMs: r.chargeMs, yellowMs: r.yellowMs, crackMs: fcMs,
-          fcC: calib.fcC, dryC: calib.dryC, targetDropC, heatCutSince: (ms) => heatCutAfter(r.events, ms)
+          fcC: calib.fcC, dryC: calib.dryC, targetDropC, dropFromLast: !this.plan.targetDropC && !!lastDropC, heatCutSince: (ms) => heatCutAfter(r.events, ms)
         });
       }
     }
@@ -316,9 +317,10 @@ export class LiveAssist {
     const prevOk = samples.length > 1 && samples[samples.length - 2].status === 'ok' ? samples[samples.length - 2] : null;
     const plunge = !!last && last.status === 'ok' && fallingFast(prevOk, last);
     const waiting = !charged && !this.pending && !plunge && !!this.d.getSession() && this.d.$('summaryCard').classList.contains('hidden');
-    const targetC = waiting ? this._chargeTarget(false).targetChargeC : null;
+    const chargeRef = waiting ? this._chargeTarget(false) : { targetChargeC: null };
+    const targetC = chargeRef.targetChargeC;
     const fresh = waiting && !!last && last.status === 'ok';
-    if (fresh) next = chargeHint({ btC: last.tempC, targetC });
+    if (fresh) next = chargeHint({ btC: last.tempC, targetC, fromLast: !!chargeRef.targetChargeLabel });
     // The target is part of the stage: another bean's target must not sit under the old text.
     this.hintState = charged ? holdHint(this.hintState, next, nowMs, `${r.yellowMs}|${fcMs}`)
       : waiting ? holdHint(this.hintState, next, nowMs, `wait|${targetC}`) : null;

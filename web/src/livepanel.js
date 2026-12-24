@@ -165,8 +165,8 @@ export function shapeFindings(p) {
   if (s.flick && s.flick.detected) out.push(flag('warning', '!', `下豆前升溫率回升 ${s.flick.riseC.toFixed(1)} °C/分（上揚）`));
   if (s.stall && s.stall.detected) out.push(flag('serious', '▲', `升溫率 ≤ 1 °C/分 持續 ${Math.round(s.stall.sec)} 秒（停滯，有烘烤味風險）`));
   if (p.fc && !out.length) out.push(flag('good', '✓', '一爆後無崩落、上揚或停滯'));
-  // A RoR that climbs into first crack is how this probe reads most batches (it peaks just
-  // ahead of the crack), so it is reported as a number, not as a fault.
+  // Whether a RoR that climbs into first crack is a fault is contested, and it depends on
+  // where the probe sits: it is reported as a number and the roaster judges it by the cup.
   if (s.preFcBump && s.preFcBump.detected) out.push(flag('note', '↗', `一爆前升溫率上升 ${s.preFcBump.riseC.toFixed(1)} °C/分`));
   if (p.maxGapSec > 2) out.push(flag('warning', '!', `資料缺口最長 ${p.maxGapSec} 秒（該段不計升溫率）`));
   return out.join('');

@@ -159,6 +159,54 @@ test('usb: the connect button opens an allowed adapter without the chooser, else
   }
 });
 
+test('connect button: left alone only while readings arrive; a silent or hung link is reopened', async () => {
+  const { linkHealthy, LINK_HEALTHY_MS } = await import('../src/linkalert.js');
+  assert.equal(linkHealthy({ connected: true, sinceOkMs: 900 }), true);
+  assert.equal(linkHealthy({ connected: true, sinceOkMs: LINK_HEALTHY_MS + 1 }), false, 'connected but answering nothing');
+  assert.equal(linkHealthy({ connected: true, sinceOkMs: null }), false, 'no reading yet');
+  assert.equal(linkHealthy({ connected: false, sinceOkMs: 900 }), false);
+});
+
+test('link alert: buzzes on the first second without the adapter however it was lost, again while a batch is in the drum', async () => {
+  const { linkAlert, LINK_REBUZZ_SEC, LINK_TEXT, LINK_TEXT_DRILL } = await import('../src/linkalert.js');
+  const run = (statuses, live) => { let n = 0; return statuses.map((status) => { const r = linkAlert(n, { status, live }); n = r.noDevSec; return r; }); };
+  // Pulled between two readings, lost mid-transfer, and lost after timeouts: each buzzes
+  // on its first 'no device' second and writes the banner once.
+  for (const lead of [[], ['write_fail'], ['timeout', 'timeout', 'bad']]) {
+    const r = run([...lead, 'no_device', 'no_device', 'no_device'], false);
+    const first = r[lead.length];
+    assert.ok(first.buzz && first.entered && first.banner === LINK_TEXT, JSON.stringify(lead));
+    assert.ok(r.slice(0, lead.length).every((x) => !x.buzz && !x.banner && !x.entered), 'a missed reading with the adapter there is no call to reconnect');
+    assert.ok(r.slice(lead.length + 1).every((x) => !x.buzz && !x.entered), 'not every second');
+  }
+  const gone = (n) => Array(n).fill('no_device');
+  assert.equal(run(gone(LINK_REBUZZ_SEC), true).at(-1).buzz, true, 'a batch is losing its curve');
+  assert.equal(run(gone(LINK_REBUZZ_SEC), false).at(-1).buzz, false, 'between batches: once');
+  // Back: the banner comes down once, and a later loss starts over.
+  const back = run(['no_device', 'no_device', 'ok', 'ok', 'no_device'], false);
+  assert.deepEqual(back.map((x) => x.left), [false, false, true, false, false]);
+  assert.equal(back[4].buzz, true);
+  assert.equal(run(['ok', 'ok'], true).some((x) => x.left || x.buzz || x.banner), false);
+  assert.equal(linkAlert(0, { status: 'no_device', live: true, canTap: false }).banner, LINK_TEXT_DRILL, 'a drill has no button to point at');
+  for (const text of [LINK_TEXT, LINK_TEXT_DRILL]) assert.ok([...text].length <= 20, text);
+});
+
+test('sheet row: the development share is one number (dtr_pct = dev_pct), times to 0.1 s', async () => {
+  const { buildSessionPackage } = await import('../src/sync.js');
+  const { extractBatches } = await import('../src/roast.js');
+  for (const sc of scenarioMatrix().slice(0, 12)) {
+    const { samples, truth } = simulateRoast(sc);
+    const m = new RoastStateMachine();
+    // Times off the whole second, as real taps are.
+    m.record('charge', { pressMs: truth.chargeSec * 1000 + 317, confirmMs: truth.chargeSec * 1000 + 1317, utcMs: 0 });
+    m.record('crack', { pressMs: truth.fcSec * 1000 + 611, confirmMs: truth.fcSec * 1000 + 611, utcMs: 0 });
+    m.record('drop', { pressMs: truth.dropSec * 1000 + 149, confirmMs: truth.dropSec * 1000 + 1149, utcMs: 0 });
+    const [row] = (await buildSessionPackage({ sessionMeta: { sessionId: 's', startedUtc: 0 }, samples, events: m.events, batches: extractBatches(m.events), alogMap: {} })).payload.summary_rows;
+    assert.equal(row.dtr_pct, row.dev_pct, sc.id);
+    for (const k of ['tp_s', 'dry_s']) assert.equal(row[k], Math.round(row[k] * 10) / 10, `${sc.id} ${k}`);
+  }
+});
+
 // --- Findings of the 2026-12-18 review ---
 import { simulateRoast, scenarioMatrix } from '../src/simulate.js';
 import { EventDetector } from '../src/detect.js';

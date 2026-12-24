@@ -256,8 +256,8 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       ...(p.bridged ? ['gap_fill'] : [])
     ].join(' ') : '';
     const metrics = p ? {
-      tp_s: v(p.tp && p.tp.sec), tp_c: v(p.tp && p.tp.tempC),
-      dry_s: v(p.dryEnd && p.dryEnd.sec), dry_src: v(p.dryEnd && p.dryEnd.source),
+      tp_s: r1(p.tp && p.tp.sec), tp_c: v(p.tp && p.tp.tempC),
+      dry_s: r1(p.dryEnd && p.dryEnd.sec), dry_src: v(p.dryEnd && p.dryEnd.source),
       fc_c: v(p.fc && p.fc.tempC), dev_s: r1(p.devSec), dev_dt_c: v(p.devDeltaC),
       dry_pct: r1(p.phases && p.phases.drying && p.phases.drying.pct),
       maillard_pct: r1(p.phases && p.phases.maillard && p.phases.maillard.pct),
@@ -280,7 +280,9 @@ export async function buildSessionPackage({ sessionMeta, samples, events, batche
       crack_s: crackSec === '' && p && p.fc ? Math.round(p.fc.sec) : crackSec,
       drop_s: totalSec,
       drop_c: nearestTemp(dropMs),
-      dtr_pct: dtrPct === '' && p && p.dtrPct != null ? Number(p.dtrPct.toFixed(1)) : dtrPct
+      // The profile's value when there is one: the same number as dev_pct and the summary
+      // (whole-second rounding of the two times moved it by a few tenths).
+      dtr_pct: p && p.dtrPct != null ? Number(p.dtrPct.toFixed(1)) : dtrPct
     };
   });
 

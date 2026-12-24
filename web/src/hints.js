@@ -47,7 +47,7 @@ function rorSince(ror, fromMs, toMs) {
 }
 
 // o: { nowMs, btC, ror, tp: {tMs}|null, chargeMs, yellowMs, crackMs,
-//      fcC, dryC, targetDropC|null, heatCutSince(ms)|undefined }
+//      fcC, dryC, targetDropC|null, dropFromLast?, heatCutSince(ms)|undefined }
 //   heatCutSince(ms): true when a lower heat setting was logged after ms (knob log).
 // Returns { key, text } or null. One hint at a time, most urgent first: curve shape after
 // first crack, then the drop temperature, then first crack coming, then the heat cut ahead
@@ -85,8 +85,11 @@ export function hint(o) {
   }
 
   if (afterFc && o.targetDropC) {
-    if (btC >= o.targetDropC - 1) return { key: 'drop', text: `到下豆溫 ${Math.round(o.targetDropC)}°` };
-    return { key: 'toDrop', text: `距下豆 ${Math.ceil(o.targetDropC - btC)}°` };
+    // dropFromLast: the reference is this bean's last drop on this phone, not a planned
+    // target. One earlier batch is a point to compare with, so the text names it as that.
+    const t = Math.round(o.targetDropC);
+    if (btC >= o.targetDropC - 1) return { key: 'drop', text: o.dropFromLast ? `上鍋下豆 ${t}°` : `到下豆溫 ${t}°` };
+    return { key: 'toDrop', text: `${o.dropFromLast ? '距上鍋' : '距下豆'} ${Math.ceil(o.targetDropC - btC)}°` };
   }
 
   if (!afterFc && rNow !== null) {
@@ -114,16 +117,20 @@ export function hint(o) {
   return null;
 }
 
-// Between batches: where the drum stands against the charge temperature (the plan's, else
-// this bean's last charge on this phone). The same bean charged at the same temperature is
-// what makes one batch comparable with the next; the line on the chart shows the target,
-// this says how far off it is in the last degrees, where the roaster decides to charge.
+// Between batches: where the drum stands against a charge temperature, in the last degrees
+// where the roaster decides to charge. targetC is the plan's; with fromLast it is this
+// bean's last charge on this phone instead. That one is a point to compare with (was this
+// batch started like the last?), not a recommendation, and the text says which it is.
 export const CHARGE_NEAR_C = 10;
-export function chargeHint({ btC, targetC }) {
+export function chargeHint({ btC, targetC, fromLast = false }) {
   if (typeof btC !== 'number' || !(targetC > 0)) return null;
   const d = btC - targetC;
-  if (Math.abs(d) <= 1) return { key: 'charge', text: `到入豆溫 ${Math.round(targetC)}°` };
-  if (Math.abs(d) <= CHARGE_NEAR_C) return { key: 'toCharge', text: `入豆溫 ${d > 0 ? '高' : '低'} ${Math.ceil(Math.abs(d))}°` };
+  const t = Math.round(targetC);
+  if (Math.abs(d) <= 1) return { key: 'charge', text: fromLast ? `上鍋入豆 ${t}°` : `到入豆溫 ${t}°` };
+  if (Math.abs(d) <= CHARGE_NEAR_C) {
+    const n = Math.ceil(Math.abs(d));
+    return { key: 'toCharge', text: fromLast ? `比上鍋${d > 0 ? '高' : '低'} ${n}°` : `入豆溫 ${d > 0 ? '高' : '低'} ${n}°` };
+  }
   return null;
 }
 

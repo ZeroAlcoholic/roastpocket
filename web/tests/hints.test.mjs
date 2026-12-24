@@ -164,6 +164,21 @@ test('charge temperature between batches: how far off within the near range, rea
   for (const d of [-CHARGE_NEAR_C, -3.2, 0, 4.4, CHARGE_NEAR_C]) assert.ok([...chargeHint({ btC: 200 + d, targetC: 200 }).text].length <= 10);
 });
 
+test('a value from the last batch is named as the last batch, a planned one as the target', async () => {
+  const { chargeHint } = await import('../src/hints.js');
+  assert.equal(chargeHint({ btC: 204.2, targetC: 200, fromLast: true }).text, '比上鍋高 5°');
+  assert.equal(chargeHint({ btC: 195.5, targetC: 200, fromLast: true }).text, '比上鍋低 5°');
+  assert.deepEqual(chargeHint({ btC: 200.4, targetC: 200, fromLast: true }), { key: 'charge', text: '上鍋入豆 200°' });
+  assert.equal(chargeHint({ btC: 200.4, targetC: 200 }).text, '到入豆溫 200°');
+  const base = { nowMs: 600000, ror: [{ tMs: 600000, ror: 8 }], tp: { tMs: 60000 }, chargeMs: 0, yellowMs: 300000, crackMs: 520000, fcC: 188, dryC: 150, targetDropC: 208 };
+  assert.equal(hint({ ...base, btC: 201.2, dropFromLast: true }).text, '距上鍋 7°');
+  assert.equal(hint({ ...base, btC: 207.2, dropFromLast: true }).text, '上鍋下豆 208°');
+  assert.equal(hint({ ...base, btC: 201.2 }).text, '距下豆 7°');
+  // Same keys either way: holding and buzzing do not depend on where the value came from.
+  assert.equal(hint({ ...base, btC: 207.2, dropFromLast: true }).key, hint({ ...base, btC: 207.2 }).key);
+  for (const t of ['比上鍋高 10°', '上鍋入豆 205°', '上鍋下豆 213°', '距上鍋 28°']) assert.ok([...t].length <= 10, t);
+});
+
 test('charge buzz: once per target; armed again by a reading away from it, never by silence', async () => {
   const { chargeBuzz, chargeHint, fallingFast } = await import('../src/hints.js');
   const at = (btC, targetC) => ({ fresh: true, next: chargeHint({ btC, targetC }), targetC });
