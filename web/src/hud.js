@@ -22,9 +22,14 @@ export function saveState({ active, savedSlot, nextSlot }) {
 // time since it (the coach line is hidden while roasting, the phase bar is too narrow
 // right after the crack); else outdoor air.
 // fcApprox: first crack not tapped, counted from its estimate (≈; a tap corrects it).
-export function heroSubline({ latestOk, lastOk, nowSec, ambientText, sinceFcSec = null, fcApprox = false }) {
+// riseC: how far the temperature has moved since first crack. Development is read as time
+// and as this rise together: the same time with twice the rise is a different roast.
+export function heroSubline({ latestOk, lastOk, nowSec, ambientText, sinceFcSec = null, fcApprox = false, riseC = null }) {
   if (latestOk) {
-    if (sinceFcSec !== null) return `一爆後${fcApprox ? '≈' : ''} ${fmtClock(sinceFcSec)}`;
+    if (sinceFcSec !== null) {
+      const rise = typeof riseC === 'number' && Number.isFinite(riseC) ? ` ${riseC >= 0 ? '+' : '−'}${Math.abs(riseC).toFixed(1)}°` : '';
+      return `一爆後${fcApprox ? '≈' : ''} ${fmtClock(sinceFcSec)}${rise}`;
+    }
     return ambientText ? `室外 ${ambientText}` : '';
   }
   if (lastOk) {

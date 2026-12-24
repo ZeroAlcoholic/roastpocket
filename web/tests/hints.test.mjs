@@ -151,6 +151,56 @@ test('distance to drop after first crack, then the drop itself', () => {
   assert.equal(hint({ ...base, btC: 201.2, targetDropC: null }), null);
 });
 
+test('charge temperature between batches: how far off within the near range, reached within 1 °C, silent otherwise', async () => {
+  const { chargeHint, CHARGE_NEAR_C } = await import('../src/hints.js');
+  assert.equal(chargeHint({ btC: 204.2, targetC: 200 }).text, '入豆溫 高 5°');
+  assert.equal(chargeHint({ btC: 193.5, targetC: 200 }).text, '入豆溫 低 7°');
+  assert.deepEqual(chargeHint({ btC: 200.9, targetC: 200.3 }), { key: 'charge', text: '到入豆溫 200°' });
+  assert.equal(chargeHint({ btC: 199.1, targetC: 200 }).key, 'charge');
+  assert.equal(chargeHint({ btC: 200 + CHARGE_NEAR_C + 0.1, targetC: 200 }), null, 'far above: still cooling down');
+  assert.equal(chargeHint({ btC: 200 - CHARGE_NEAR_C - 0.1, targetC: 200 }), null, 'far below: still heating');
+  assert.equal(chargeHint({ btC: 200, targetC: null }), null, 'no target (new bean, no plan): nothing to compare with');
+  assert.equal(chargeHint({ btC: null, targetC: 200 }), null);
+  for (const d of [-CHARGE_NEAR_C, -3.2, 0, 4.4, CHARGE_NEAR_C]) assert.ok([...chargeHint({ btC: 200 + d, targetC: 200 }).text].length <= 10);
+});
+
+test('charge buzz: once per target; armed again by a reading away from it, never by silence', async () => {
+  const { chargeBuzz, chargeHint, fallingFast } = await import('../src/hints.js');
+  const at = (btC, targetC) => ({ fresh: true, next: chargeHint({ btC, targetC }), targetC });
+  let s = chargeBuzz(null, at(204, 200));
+  assert.deepEqual(s, { buzz: false, buzzedC: null }, 'near, not reached');
+  s = chargeBuzz(s.buzzedC, at(200.4, 200));
+  assert.equal(s.buzz, true);
+  assert.equal(chargeBuzz(s.buzzedC, at(200.2, 200)).buzz, false, 'every second at the target: one buzz');
+  // A reading gap, the summary card or a pending detection (nothing judged) does not arm it again.
+  const quiet = chargeBuzz(s.buzzedC, { fresh: false, next: null, targetC: 200 });
+  assert.equal(chargeBuzz(quiet.buzzedC, at(200.1, 200)).buzz, false, 'still at the target after 10 s without readings');
+  // Dipping inside the near range and coming back does not buzz; leaving it does.
+  assert.equal(chargeBuzz(chargeBuzz(s.buzzedC, at(193, 200)).buzzedC, at(200, 200)).buzz, false);
+  assert.equal(chargeBuzz(chargeBuzz(s.buzzedC, at(185, 200)).buzzedC, at(200, 200)).buzz, true);
+  // Another bean chosen while the drum stays near: its target buzzes for itself.
+  assert.equal(chargeBuzz(s.buzzedC, at(195.3, 195)).buzz, true);
+  // Beans tipped in before the tap: a plunge is not a drum settling; an idle drift is.
+  assert.equal(fallingFast({ tMs: 1000, tempC: 204 }, { tMs: 2000, tempC: 200.1 }), true);
+  assert.equal(fallingFast({ tMs: 1000, tempC: 200.3 }, { tMs: 2000, tempC: 200.1 }), false);
+  assert.equal(fallingFast({ tMs: 1000, tempC: 204 }, { tMs: 9000, tempC: 200 }), false, 'across a gap: unknown, not a plunge');
+  assert.equal(fallingFast(null, { tMs: 2000, tempC: 200 }), false);
+});
+
+test('summary findings: a RoR that climbs into first crack is a number, not a fault', async () => {
+  const { shapeFindings } = await import('../src/livepanel.js');
+  const none = { detected: false };
+  const clean = { fc: { sec: 500 }, maxGapSec: 0, shape: { crash: none, flick: none, stall: none, preFcBump: none } };
+  assert.match(shapeFindings(clean), /class="fl good"/);
+  const climbing = shapeFindings({ ...clean, shape: { ...clean.shape, preFcBump: { detected: true, riseC: 4.4 } } });
+  assert.match(climbing, /class="fl good"/, 'still a clean development');
+  assert.match(climbing, /class="fl note".*一爆前升溫率上升 4\.4/);
+  assert.doesNotMatch(climbing, /warning|serious/);
+  const crashed = shapeFindings({ ...clean, shape: { ...clean.shape, crash: { detected: true, fromRor: 12, toRor: 4 } } });
+  assert.match(crashed, /class="fl serious"/);
+  assert.doesNotMatch(crashed, /class="fl good"/);
+});
+
 test('heat cut detection from the knob log, both ways', async () => {
   const { heatCutAfter } = await import('../src/knobs.js');
   const ev = (id, ms, v) => ({ id, batch: 1, event: 'heat', press_ms: ms, confirm_ms: ms, value: v, note: '' });

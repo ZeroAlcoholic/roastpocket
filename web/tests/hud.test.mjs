@@ -25,6 +25,10 @@ test('subline: outdoor air when the reading is live, missing-age when stale, no 
   // After first crack the line counts from it; a missing reading still wins (it needs action).
   assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '19° 94%', sinceFcSec: 75.6 }), '一爆後 01:15');
   assert.equal(heroSubline({ latestOk: false, lastOk: { tSec: 100, tempC: 201.26 }, nowSec: 104.4, ambientText: '', sinceFcSec: 75 }), '缺測 4 秒 · 上次 201.3°');
+  // With the first-crack temperature known, the rise since it follows the time; unknown, it is left out.
+  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '', sinceFcSec: 75, riseC: 8.44 }), '一爆後 01:15 +8.4°');
+  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '', sinceFcSec: 75, fcApprox: true, riseC: -0.3 }), '一爆後≈ 01:15 −0.3°');
+  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '', sinceFcSec: 75, riseC: null }), '一爆後 01:15');
 });
 
 test('timer: counts from charge in a batch, from drop between batches, from start before the first', () => {

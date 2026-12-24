@@ -16,6 +16,9 @@
 
 import { crc16 } from './modbus.js';
 
+// Bean temperature at which the virtual roaster's first crack starts.
+export const PLANT_FC_C = 196;
+
 export class RoasterPlant {
   // emptyProbeC: probe offset from drum air once the beans are out. Negative = the reading
   // falls after DROP (probe cools in the empty, vented drum); 0 = it rises to drum air.
@@ -71,7 +74,7 @@ export class RoasterPlant {
       const tauBean = 300 * Math.sqrt(this.batchG / 400);
       const k = (1 + 0.0024 * this.air) / tauBean;
       let d = (this.te - this.tb) * k;
-      if (this.tb > 196 && this.tb < 212 && this.exoDone < 60) {
+      if (this.tb > PLANT_FC_C && this.tb < 212 && this.exoDone < 60) {
         d += 0.03;
         this.exoDone += dt;
       }
@@ -224,7 +227,7 @@ export function virtualRoast({ profile = 'clean', seed = 5, preheatSec = 120, ba
     applyKnobs(rel);
     const s = pollVirtual(plant, el);
     samples.push({ slot: k, tMs: k * 1000, ...s });
-    if (plant.charged && truth.fcSec === null && plant.tb >= 196) truth.fcSec = k;
+    if (plant.charged && truth.fcSec === null && plant.tb >= PLANT_FC_C) truth.fcSec = k;
     if (plant.charged && plant.tb >= dropBeanC) { plant.drop(); dropped = k; truth.dropSec = k; break; }
   }
   if (dropped !== null) {

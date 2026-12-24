@@ -134,10 +134,11 @@ test('forgot yellow and first crack: dry end from 150 °C, first crack estimated
     m.record('charge', { pressMs: truth.chargeSec * 1000, confirmMs: truth.chargeSec * 1000 + 1000, utcMs: 0 });
     m.record('drop', { pressMs: truth.dropSec * 1000, confirmMs: truth.dropSec * 1000 + 1000, utcMs: 0 });
     const [b] = extractBatches(m.events);
-    const p = computeProfile(samples, { chargeMs: b.charge.press_ms, crackMs: null, yellowMs: null, dropMs: b.drop.press_ms });
+    // The simulated probe reads 198 °C at first crack, so the estimate is given that probe's
+    // temperature (the app passes the phone's own, calib.js): 196 °C lands just before it.
+    const p = computeProfile(samples, { chargeMs: b.charge.press_ms, crackMs: null, yellowMs: null, dropMs: b.drop.press_ms }, { fcEstC: 196 });
     assert.equal(p.dryEnd.source, 'bt>=150', `${sc.id}: dry end from temperature`);
     assert.equal(p.fc.source, 'bt>=196', `${sc.id}: first crack estimated`);
-    // The simulated probe reads 198 °C at first crack: the 196 °C estimate lands just before it.
     const lead = truth.fcSec - truth.chargeSec - p.fc.sec;
     assert.ok(lead >= 0 && lead <= 45, `${sc.id}: estimate ${lead.toFixed(0)} s before true first crack`);
     assert.ok(p.devSec > 0 && p.dtrPct > 0, `${sc.id}: development numbers still computed`);

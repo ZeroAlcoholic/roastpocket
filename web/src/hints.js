@@ -114,6 +114,41 @@ export function hint(o) {
   return null;
 }
 
+// Between batches: where the drum stands against the charge temperature (the plan's, else
+// this bean's last charge on this phone). The same bean charged at the same temperature is
+// what makes one batch comparable with the next; the line on the chart shows the target,
+// this says how far off it is in the last degrees, where the roaster decides to charge.
+export const CHARGE_NEAR_C = 10;
+export function chargeHint({ btC, targetC }) {
+  if (typeof btC !== 'number' || !(targetC > 0)) return null;
+  const d = btC - targetC;
+  if (Math.abs(d) <= 1) return { key: 'charge', text: `到入豆溫 ${Math.round(targetC)}°` };
+  if (Math.abs(d) <= CHARGE_NEAR_C) return { key: 'toCharge', text: `入豆溫 ${d > 0 ? '高' : '低'} ${Math.ceil(Math.abs(d))}°` };
+  return null;
+}
+
+// Beans tipped in before the charge is tapped or detected: the reading falls through the
+// target at several °C a second (an idle drum drifts a few °C a minute), so a fall this
+// fast between two readings is not a drum settling on its charge temperature.
+export const CHARGE_FALL_C_PER_S = 1;
+export function fallingFast(prev, last) {
+  if (!prev || !last) return false;
+  const dt = (last.tMs - prev.tMs) / 1000;
+  return dt > 0 && dt <= 2.5 && (prev.tempC - last.tempC) / dt > CHARGE_FALL_C_PER_S;
+}
+
+// One buzz when the drum reaches a charge target. buzzedC is the target already buzzed for
+// (null: armed). It is armed again by a reading away from the target (next === null with a
+// fresh reading), never by silence: a reading gap, the summary card or a pending detection
+// leave it as it is. A new target (another bean, a changed plan) buzzes for itself.
+// fresh: a good reading was judged this second. Returns { buzz, buzzedC }.
+export function chargeBuzz(buzzedC, { fresh, next, targetC }) {
+  if (!fresh) return { buzz: false, buzzedC };
+  if (!next) return { buzz: false, buzzedC: null };
+  if (next.key === 'charge' && buzzedC !== targetC) return { buzz: true, buzzedC: targetC };
+  return { buzz: false, buzzedC };
+}
+
 // Keeps a hint on screen for holdMs after its condition last held, so a value hovering on
 // a threshold does not blink the line every second. While held, only an equally or more
 // urgent hint replaces it: RoR noise around a threshold (一爆約 60 秒 / 準備降火, 到下豆溫 /
@@ -122,7 +157,8 @@ export function hint(o) {
 // state: { key, text, untilMs, stage } | null; stage: any value that changes with those taps.
 export const HOLD_MS = 8000;
 // 到下豆溫 ranks first: it is the one that must not wait for a held hint to time out.
-const RANK = { drop: 7, stall: 6, crash: 6, flick: 6, toDrop: 4, bump: 3, fcSoon: 2, cutHeat: 1, dry: 0 };
+// The two between-batch hints never meet the others (a charge starts a new stage).
+const RANK = { drop: 7, stall: 6, crash: 6, flick: 6, toDrop: 4, bump: 3, fcSoon: 2, cutHeat: 1, dry: 0, charge: 1, toCharge: 0 };
 export function holdHint(state, next, nowMs, stage = '', holdMs = HOLD_MS) {
   const held = state && nowMs < state.untilMs && state.stage === stage ? state : null;
   if (next && (!held || next.key === held.key || (RANK[next.key] ?? 0) >= (RANK[held.key] ?? 0))) {

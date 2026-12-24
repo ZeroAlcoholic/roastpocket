@@ -389,6 +389,9 @@ body:not(.roasting) #btnYellow, body:not(.roasting) #btnCrack, body:not(.roastin
   .hero { grid-area: hero; grid-template-areas: "bt m"; padding: 2px 8px; }
   .hero .coach { display: none; }
   .bt-label, .bt-sub { font-size: 11px; }
+  /* Time and rise since first crack stay on one line in the narrow rail: a second line would
+     take its height from the chart. */
+  .bt-sub.fc { font-size: 13px; white-space: nowrap; }
   .bt-val { font-size: 34px; }
   .m-label { font-size: 10.5px; line-height: 1.15; }
   .m-val { font-size: 19px; }

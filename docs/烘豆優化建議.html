@@ -41,15 +41,16 @@
     <a href="#bean">四、依豆子調整</a>
     <a href="#hints">五、畫面提示</a>
     <a href="#skip">六、不必照做的說法</a>
-    <a href="#src">七、來源</a>
+    <a href="#check">七、查核校準</a>
+    <a href="#src">八、來源</a>
   </nav>
 
   <h2 id="top3">一、先做這三件</h2>
   <div class="card">
     <ol>
-      <li><b>每鍋入豆溫固定。</b>同一支豆，入豆溫差在 ±3°C 內。7 鍋入豆溫從 175 到 204°C，差了 29°C，是目前最大的變數。選好豆款後，曲線上的「上鍋入豆」線就是目標。</li>
+      <li><b>每鍋入豆溫固定。</b>同一支豆，入豆溫越接近上一鍋越好。7 鍋入豆溫從 175 到 204°C，差了 29°C，是目前最大的變數。選好豆款後，曲線上的「上鍋入豆」線就是目標；鍋間溫度進到目標 ±10°C 內，右下角顯示 <span class="hint">入豆溫 高 5°</span>，到 ±1°C 內顯示 <span class="hint">到入豆溫 200°</span> 並震一下。</li>
       <li><b>一爆前就降火，不要等爆了才降。</b>一爆前約 60–120 秒分兩次小幅降火，一爆前 45 秒內不再動火。看到 <span class="hint">準備降火</span> 就開始。</li>
-      <li><b>同一支豆跟上一鍋比，不跟書上的數字比。</b>你這支探針的一爆在 182–193°C，比書上常寫的 196°C 低，這是探針位置造成的，不是錯。App 已改用你自己按過的一爆溫度。</li>
+      <li><b>同一支豆跟上一鍋比，不跟書上的數字比。</b>你這支探針的一爆在 182–193°C，比書上常寫的 196°C 低，這是探針位置造成的，不是錯。App 預設用這台機器的 188°C，按過 3 次一爆後改用你自己按的。</li>
     </ol>
   </div>
 
@@ -57,11 +58,11 @@
   <div class="card">
     <table>
       <tr><th>項目</th><th>12/19 七鍋</th><th>建議</th></tr>
-      <tr><td>入豆溫</td><td>175–204°C</td><td>同豆 ±3°C</td></tr>
+      <tr><td>入豆溫</td><td>175–204°C</td><td>同豆越接近上一鍋越好；看鍋間的入豆溫提示</td></tr>
       <tr><td>轉黃</td><td>148–155°C，5:13–6:35</td><td>溫度正常；時間同豆要穩定</td></tr>
       <tr><td>一爆</td><td>182–193°C，8:02–9:17</td><td>正常範圍（文獻 7.5–10 分鐘）</td></tr>
       <tr><td>一爆時升溫率</td><td>11.8–15.2 °C/分</td><td>偏高，多半是降火太晚。提早降火後看它是否下來</td></tr>
-      <tr><td>一爆後升溫</td><td>15–28°C</td><td>淺焙常見約 +8～+14°C。同豆每次少 2–3°C，杯測比較</td></tr>
+      <tr><td>一爆後升溫</td><td>15–28°C</td><td>沒有查到有出處的「淺焙幾度」範圍。可對照的實例只有一個：Rao 自己的鍋是 190→207°C（+17°C）。同豆每次少 2–3°C，杯測比較</td></tr>
       <tr><td>發展比 DTR</td><td>14.5–33%</td><td>先求同豆穩定，不追固定 %</td></tr>
       <tr><td>曲線異常</td><td>7 鍋中 2 鍋驟降、2 鍋上翹、1 鍋停滯</td><td>都和一爆前後才降火有關</td></tr>
     </table>
@@ -88,7 +89,7 @@
     </ul>
     <h3>一爆後</h3>
     <ul>
-      <li>看大溫度下方的「一爆後 mm:ss」和曲線上的 <span class="hint">距下豆 7°</span>。</li>
+      <li>看大溫度下方的「一爆後 01:15 +8.4°」（一爆後多久、升了幾度）和曲線上的 <span class="hint">距下豆 7°</span>。時間和溫升要一起看：時間一直加、溫度幾乎不升，就是研究裡「烤焙」的定義。</li>
       <li>下豆溫度：在設定的「烘焙目標」填，或不填就用同一支豆上一鍋的下豆溫度。</li>
     </ul>
     <h3>調整一支新豆</h3>
@@ -109,9 +110,11 @@
 
   <h2 id="hints">五、畫面提示</h2>
   <div class="card">
-    <p>烘焙中，曲線右下角一次只出現一則提示。提示只說「曲線在做什麼」，不評好壞。</p>
+    <p>曲線右下角一次只出現一則提示。提示只說「曲線在做什麼」，不評好壞。</p>
     <table>
       <tr><th>提示</th><th>什麼時候出現</th><th>可以做什麼</th></tr>
+      <tr><td><span class="hint">入豆溫 高 5°</span></td><td>鍋間，溫度離入豆目標 10°C 內</td><td>等溫度到目標再入豆</td></tr>
+      <tr><td><span class="hint">到入豆溫 200°</span></td><td>鍋間，溫度離入豆目標 1°C 內（震一下）</td><td>入豆</td></tr>
       <tr><td><span class="hint">接近轉黃</span></td><td>豆溫到 147°C 左右，還沒按轉黃</td><td>看豆色，轉黃就點 <b>轉黃</b></td></tr>
       <tr><td><span class="hint">準備降火</span></td><td>估計一爆前 60–120 秒，還沒記降火</td><td>分兩次小降火，記下火力</td></tr>
       <tr><td><span class="hint">一爆約 30 秒</span></td><td>估計一爆前 60 秒內</td><td>不再動火和風門，準備聽一爆</td></tr>
@@ -122,7 +125,7 @@
       <tr><td><span class="hint">距下豆 7°</span></td><td>一爆後，有下豆目標時</td><td>倒數到下豆溫度</td></tr>
       <tr><td><span class="hint">到下豆溫 208°</span></td><td>豆溫到目標減 1°C</td><td>準備下豆</td></tr>
     </table>
-    <p class="note">一爆溫度用你自己按過的一爆，至少 3 次後才啟用；之前用 196°C。沒按一爆時，App 用這個溫度估「一爆≈」，一爆後的提示照常出現；按了一爆就改用按下的時間。</p>
+    <p class="note">一爆溫度用你自己按過的一爆，至少 3 次後才啟用；之前用這台機器的 188°C。入豆目標是設定裡填的入豆溫，沒填就用同一支豆上一鍋的入豆溫；新豆沒有目標，不顯示。沒按一爆時，App 用這個溫度估「一爆≈」，一爆後的提示照常出現；按了一爆就改用按下的時間。</p>
   </div>
 
   <h2 id="skip">六、不必照做的說法</h2>
@@ -136,7 +139,22 @@
     </ul>
   </div>
 
-  <h2 id="src">七、來源</h2>
+  <h2 id="check">七、2026-12-24 查核校準</h2>
+  <div class="card">
+    <p>把北歐式淺焙、烘豆競賽、烘焙理論、金杯再查一輪。結論：有出處、又能在烘焙當下用溫度判斷的規則很少，所以 App 只加「讀數」，不加新的好壞門檻。</p>
+    <table>
+      <tr><th>主題</th><th>查到什麼</th><th>App 怎麼用</th></tr>
+      <tr><td>北歐式淺焙</td><td>只有 Tim Wendelboe 公開數字：一爆後 45–65 秒下豆，總時間 5–7 分鐘。那是樣品烘豆機上的數字，不能直接套到這台。其他北歐名店沒有公開數字。</td><td>不做門檻。想試短發展，就看「一爆後時間＋溫升」逐鍋縮短，杯測決定。</td></tr>
+      <tr><td>發展時間（同儕審查）</td><td>同色值下，發展 90、143、266、390 秒四組：越長，酸與甜越低、苦與烘焙味越高，醇厚度沒有差別。</td><td>只表達方向。一爆後的時間與溫升放在大溫度下方。</td></tr>
+      <tr><td>發展比 20–25%</td><td>提出者 Scott Rao 後來說：不要用發展比決定下豆，用豆溫或色值。</td><td>下豆提示只用下豆溫度（<span class="hint">距下豆 7°</span>）。</td></tr>
+      <tr><td>烘豆競賽 WCRC</td><td>計分是「事前預測對實際」：失重差 2% 內、溫度差 4°C 內、色值差 3 點內各拿高分。</td><td>屬烘後比對，摘要已有；烘焙中不提示。</td></tr>
+      <tr><td>金杯</td><td>金杯是沖煮標準（萃取率 18–22%）。沒有查到它和烘焙曲線之間有出處的數字關係。</td><td>不做提示。</td></tr>
+      <tr><td>一爆前升溫率上升</td><td>這支探針 7 鍋有 6 鍋如此，是這台機器的常態。</td><td>摘要改成只列數字，不再標成異常。</td></tr>
+    </table>
+    <p class="note">沒有查到出處、所以沒有採用的數字：各階段應占幾 %、淺焙與中焙的一爆後溫升範圍、入豆溫容許差幾度、Agtron 色值分級表。</p>
+  </div>
+
+  <h2 id="src">八、來源</h2>
   <div class="card src">
     <ul>
       <li>批次間流程與一致性：<a href="https://cropster.com/blog-post/between-batch-protocol-for-coffee-roasters-the-whats-whys-and-hows-from-experts">Cropster BBP</a>、<a href="https://www.scottrao.com/blog/2023/9/20/consistency-in-roasting">Scott Rao 2023</a></li>
@@ -145,12 +163,13 @@
       <li>升溫率爭議：<a href="https://royalcoffee.com/rate-of-rise-where-do-you-stand/">Royal Coffee</a>、<a href="https://scottrao.com/blog/2016/8/25/development-time-ratio">Rao：DTR</a>、<a href="https://sca.coffee/sca-news/coffee-decoded-8-baked-coffee">SCA：Baked</a></li>
       <li>階段與轉黃：<a href="https://artisan-roasterscope.blogspot.com/2017/02/roast-phases-statistics-and-phases-lcds.html">Artisan phases</a>；比賽規則：<a href="https://korea.sca.coffee/s/2023-WCRC-Rules-and-Regulations.pdf">WCRC 2023</a></li>
       <li>依豆子調整：<a href="https://perfectdailygrind.com/2017/10/how-to-roast-natural-honey-processed-coffee/">PDG：日曬與蜜處理</a>、<a href="https://www.roastmagazine.com/stories/beyond-elevation">Roast Magazine：Beyond Elevation</a>、<a href="https://eng.firescope.cropster.com/posts/designing-roasting-profiles-according-to-coffee-processing">Cropster Firescope</a></li>
+      <li>2026-12-24 查核：<a href="https://www.roestcoffee.com/blog/tims-roesting-tips">Tim Wendelboe（ROEST 訪談）</a>、<a href="https://www.scottrao.com/blog/2020/3/29/coffee-roasting-fundamentals">Rao：Roasting Fundamentals</a>、<a href="https://sca.coffee/sca-news/25/issue-13/towards-a-new-brewing-chart-xpj8t">SCA：沖煮控制圖</a></li>
       <li>探針差異：<a href="https://perfectdailygrind.com/2020/05/coffee-roasting-probes-and-tips-on-using-them/">PDG：探針</a>、<a href="https://perfectdailygrind.com/2020/09/roasting-for-filter-and-espresso-at-home-royal-coffee/">PDG／Royal</a></li>
     </ul>
     <p>沒讀到原文、沒有引用的：Rob Hoos 的書、需付費的 Barista Hustle，以及各國烘豆賽冠軍的逐點曲線（沒有公開數字）。</p>
   </div>
 
-  <footer>2026-12-19 整理。數據來自 EL600 豆溫探針；其他探針的數字會不同。</footer>
+  <footer>2026-12-19 整理，2026-12-24 查核校準。數據來自 EL600 豆溫探針；其他探針的數字會不同。</footer>
 </main>
 </body>
 </html>

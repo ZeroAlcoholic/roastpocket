@@ -21,7 +21,7 @@ import { LiveAssist, loadPlan, savePlan } from './assist.js';
 import { PlausibilityGuard } from './plausibility.js';
 import { AmbientCache, loadLocation, saveLocation, parseLocation, formatAmbient } from './weather.js';
 import { KnobBar, currentKnobs } from './knobs.js';
-import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES } from './plant.js';
+import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES, PLANT_FC_C } from './plant.js';
 import { LocalStore } from './storage.js';
 import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
 import { parseSetup, encodeSetup, validateConfig, makeSecret } from './setup.js';
@@ -100,7 +100,10 @@ function setAlert(msg) {
 
 function currentCalib() {
   const live = session ? [{ sessionId: session.sessionId, rows: [...liveCalibRows.values()].map((x) => x.row) }] : [];
-  return personalCalib([...live, ...calibSessions]);
+  const c = personalCalib([...live, ...calibSessions]);
+  // A drill reads the virtual roaster, whose first crack sits at its own temperature; the
+  // machine's default would announce the crack early there.
+  return simMode && c.fcSource === 'default' ? { ...c, fcC: PLANT_FC_C } : c;
 }
 
 function refreshLiveCalib() {
@@ -745,7 +748,9 @@ function paintUi() {
     nowSec: subNowSec,
     ambientText: amb ? formatAmbient(amb) : '',
     sinceFcSec,
-    fcApprox: !!fcAuto
+    fcApprox: !!fcAuto,
+    riseC: latestOk && fcAtMs !== null && assist.fcTemp && assist.fcTemp.tMs === fcAtMs && assist.fcTemp.tempC !== null
+      ? latest.tempC - assist.fcTemp.tempC : null
   });
   $('btSub').classList.toggle('fc', latestOk && sinceFcSec !== null);
 

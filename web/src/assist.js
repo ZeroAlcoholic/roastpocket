@@ -5,12 +5,12 @@
 
 import { EventDetector } from './detect.js';
 import { olsRorSeries } from './ror.js';
-import { computeProfile, compareToReference, DRY_END_C } from './profile.js';
+import { computeProfile, compareToReference, eventTempC, DRY_END_C } from './profile.js';
 import { buildChartModel } from './roastview.js';
 import { buildScene, paintCanvas } from './chart.js';
 import { renderStepper, renderPhaseBar, renderSuggestion, renderSummary } from './livepanel.js';
 import { knobMarks, heatCutAfter } from './knobs.js';
-import { hint, holdHint, autoCrack } from './hints.js';
+import { hint, holdHint, autoCrack, chargeHint, chargeBuzz, fallingFast } from './hints.js';
 import { batchHasBean } from './beantag.js';
 import { crossingAfter } from './gapfill.js';
 import { extractBatches } from './roast.js';
@@ -75,6 +75,8 @@ export class LiveAssist {
     this.summaryShownMs = null;
     this.hintState = null;
     this.fcAuto = null;
+    this.fcTemp = null;
+    this.chargeBuzzedC = null;
     this.d.$('summaryCard').classList.add('hidden');
   }
 
@@ -186,6 +188,12 @@ export class LiveAssist {
     const calib = this.d.getCalib ? this.d.getCalib() : null;
     this.fcAuto = charged && tp && r.crackMs === null && calib ? autoCrack(vis, { tpMs: tp.tMs, fcC: calib.fcC }) : null;
     const fcMs = charged ? (r.crackMs ?? (this.fcAuto ? this.fcAuto.tMs : null)) : null;
+    // Temperature at first crack, for the rise since it under the big temperature. Kept per
+    // crack time; a tap inside a reading gap has none until the gap closes, so null is retried.
+    if (fcMs === null) this.fcTemp = null;
+    else if (!this.fcTemp || this.fcTemp.tMs !== fcMs || this.fcTemp.tempC === null) {
+      this.fcTemp = { tMs: fcMs, tempC: r.crackMs !== null ? eventTempC(vis, fcMs) : this.fcAuto.tempC };
+    }
 
     // Chart (device-pixel sharp, sized to its box).
     const canvas = $('curveCanvas');
@@ -302,11 +310,27 @@ export class LiveAssist {
         });
       }
     }
-    this.hintState = charged ? holdHint(this.hintState, next, nowMs, `${r.yellowMs}|${fcMs}`) : null;
+    // Between batches (not under the summary card, which covers the chart): the charge
+    // temperature. Not while a detected charge waits for its tap, nor while the reading
+    // plunges (beans already in): both fall through the target without meaning it.
+    const prevOk = samples.length > 1 && samples[samples.length - 2].status === 'ok' ? samples[samples.length - 2] : null;
+    const plunge = !!last && last.status === 'ok' && fallingFast(prevOk, last);
+    const waiting = !charged && !this.pending && !plunge && !!this.d.getSession() && this.d.$('summaryCard').classList.contains('hidden');
+    const targetC = waiting ? this._chargeTarget(false).targetChargeC : null;
+    const fresh = waiting && !!last && last.status === 'ok';
+    if (fresh) next = chargeHint({ btC: last.tempC, targetC });
+    // The target is part of the stage: another bean's target must not sit under the old text.
+    this.hintState = charged ? holdHint(this.hintState, next, nowMs, `${r.yellowMs}|${fcMs}`)
+      : waiting ? holdHint(this.hintState, next, nowMs, `wait|${targetC}`) : null;
     // Each kind of hint buzzes once per batch: the roaster watches the beans, not the screen,
     // and a hint that comes back must not buzz again.
-    if (!charged) this.buzzed = new Set();
-    else if (this.hintState && !this.buzzed.has(this.hintState.key)) {
+    if (!charged) {
+      this.buzzed = new Set();
+      const b = chargeBuzz(this.chargeBuzzedC ?? null, { fresh, next, targetC });
+      this.chargeBuzzedC = b.buzzedC;
+      if (b.buzz && navigator.vibrate) { try { navigator.vibrate(60); } catch (_e) { /* no vibrator */ } }
+    } else this.chargeBuzzedC = null;
+    if (charged && this.hintState && !this.buzzed.has(this.hintState.key)) {
       this.buzzed.add(this.hintState.key);
       if (navigator.vibrate) { try { navigator.vibrate(60); } catch (_e) { /* no vibrator */ } }
     }

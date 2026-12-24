@@ -17,10 +17,12 @@ import { bridgedTempAt, bridgedRorAt, crossingAfter, BRIDGE_MAX_MS, READ_STEP_MS
 
 export const DRY_END_C = 150;
 // First crack untapped: the finished batch still gets its development numbers, from the
-// first reading at this temperature, marked estimated. This is the published value; with
-// enough tapped cracks on the phone the caller passes the probe's own (extra.fcEstC,
-// from calib.js), because the same crack reads several degrees apart on different probes.
-export const FC_EST_C = 196;
+// first reading at this temperature, marked estimated. The default is this machine's own
+// (the owner's statement of where first crack starts on the EL600 probe), not the value
+// printed in books: the same crack reads several degrees apart on different probes. With
+// enough tapped cracks on the phone the caller passes their median instead (extra.fcEstC,
+// from calib.js).
+export const FC_EST_C = 188;
 export const AUC_BASE_C = 100;
 
 export const SHAPE = Object.freeze({
@@ -45,6 +47,13 @@ function validAt(samples, tMs) {
 }
 
 const r1 = (v) => (v === null || v === undefined || !Number.isFinite(v) ? null : Math.round(v * 10) / 10);
+
+// Temperature of an event at tMs: the reading at that moment, or the bridge across a
+// reading gap it fell into; null when there is neither.
+export function eventTempC(samples, tMs) {
+  const s = validAt(samples, tMs);
+  return s ? s.tempC : bridgedTempAt(samples, tMs);
+}
 
 // WCRC 2023 §8: deviations are read to 0.1 and scored 3/2/1/0.
 export function wcrcScore(kind, planned, actual) {
