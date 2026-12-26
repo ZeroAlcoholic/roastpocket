@@ -19,7 +19,8 @@ import {
 } from './roast.js';
 import { LiveAssist, loadPlan, savePlan } from './assist.js';
 import { PlausibilityGuard } from './plausibility.js';
-import { AmbientCache, loadLocation, saveLocation, parseLocation, formatAmbient } from './weather.js';
+import { AmbientCache, loadLocation, ambientLocation, saveLocation, parseLocation, formatAmbient, fetchAmbientAt } from './weather.js';
+import { fillAmbient } from './ambientfill.js';
 import { KnobBar, currentKnobs } from './knobs.js';
 import { linkAlert, linkHealthy, LINK_BUZZ, LINK_TEXT, LINK_TEXT_DRILL } from './linkalert.js';
 import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES, PLANT_FC_C } from './plant.js';
@@ -568,14 +569,12 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
 }
 
 // Outdoor conditions for this batch, stored in the session record (survives reload and is
-// uploaded with the session). Without a location or network the batch simply has none.
+// uploaded with the session). A batch missed here is filled in before the upload.
 async function captureAmbient(batch) {
   const s = session;
-  const loc = loadLocation();
-  if (!loc) return;
-  const reading = await ambient.get(loc);
+  const reading = await ambient.get(ambientLocation());
   if (!session || session.sessionId !== s.sessionId) return;
-  if (!reading) { setStatus(`室外溫濕度：${ambient.lastError}`); return; }
+  if (!reading) { setStatus(`室外溫濕度：${ambient.lastError}，上傳時補抓`); return; }
   session.ambient = { ...(session.ambient || {}), [batch]: reading };
   await store.saveSessionMeta(session);
   paintUi();
@@ -697,9 +696,18 @@ async function finalizeSession(closedBy = '') {
   syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
 }
 
+let ambientNote = ''; // why the last upload run left outdoor conditions empty
 const outboxRunner = new OutboxRunner({
   store,
-  upload: (item) => postToBridge(loadSyncConfig(), 'upload', item.payload)
+  upload: async (queued) => {
+    const { item, error } = await fillAmbient(queued, {
+      store,
+      fetchAt: (times) => fetchAmbientAt(ambientLocation(), times),
+      reachBridge: () => postToBridge(loadSyncConfig(), 'catalog', {})
+    });
+    if (error) ambientNote = ` · 溫濕度未補：${error}`;
+    return postToBridge(loadSyncConfig(), 'upload', item.payload);
+  }
 });
 
 async function syncPendingOutbox() {
@@ -719,7 +727,8 @@ async function syncPendingOutbox() {
   // null: another run is already uploading; it reports for itself.
   if (!res) return;
   await renderOutbox();
-  setStatus(res.ok === res.pending ? `已上傳 ${res.ok} 場` : `已上傳 ${res.ok}/${res.pending} 場：${res.failed[0]}`);
+  setStatus((res.ok === res.pending ? `已上傳 ${res.ok} 場` : `已上傳 ${res.ok}/${res.pending} 場：${res.failed[0]}`) + ambientNote);
+  ambientNote = '';
 }
 
 async function refreshCatalogSilent() {
@@ -1015,7 +1024,7 @@ async function boot() {
   const showLoc = () => {
     const loc = loadLocation();
     $('ambLoc').value = loc ? `${loc.lat}, ${loc.lon}` : '';
-    $('ambDiag').textContent = loc ? '已設定' : '未設定（不抓天氣）';
+    $('ambDiag').textContent = loc ? '已設定' : '未設定，用新北';
   };
   showLoc();
   $('btnAmbHere').onclick = () => {
@@ -1037,7 +1046,7 @@ async function boot() {
   };
   $('btnAmbTest').onclick = async () => {
     $('ambDiag').textContent = '讀取中…';
-    const r = await ambient.get(loadLocation());
+    const r = await ambient.get(ambientLocation());
     $('ambDiag').textContent = r ? `室外 ${r.tempC.toFixed(1)}° · 濕度 ${r.rhPct}% · ${r.hPa} hPa` : `失敗：${ambient.lastError}`;
   };
 

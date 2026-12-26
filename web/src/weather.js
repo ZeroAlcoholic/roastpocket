@@ -32,6 +32,15 @@ export function loadLocation(storage = globalThis.localStorage) {
   }
 }
 
+// Used while no location is saved: New Taipei, city level. A phone nobody set up still records
+// the weather (an unset location used to leave every batch empty without a word); the reading
+// says so in `place`.
+export const DEFAULT_LOCATION = Object.freeze({ lat: 25.01, lon: 121.46, place: 'default' });
+
+export function ambientLocation(storage = globalThis.localStorage) {
+  return loadLocation(storage) || DEFAULT_LOCATION;
+}
+
 export function saveLocation(loc, storage = globalThis.localStorage) {
   if (loc === null) storage.removeItem(LOC_KEY);
   else storage.setItem(LOC_KEY, JSON.stringify({ lat: roundCoord(loc.lat), lon: roundCoord(loc.lon) }));
@@ -40,6 +49,17 @@ export function saveLocation(loc, storage = globalThis.localStorage) {
 export function ambientUrl(loc) {
   return `${API}?latitude=${roundCoord(loc.lat)}&longitude=${roundCoord(loc.lon)}` +
     '&current=temperature_2m,relative_humidity_2m,surface_pressure&timezone=UTC';
+}
+
+const SLOT_MS = 15 * 60 * 1000;
+const isoMinute = (ms) => new Date(ms).toISOString().slice(0, 16);
+
+// The 15-minute slots that cover all the given times.
+export function ambientAtUrl(loc, utcMsList) {
+  const from = Math.floor(Math.min(...utcMsList) / SLOT_MS) * SLOT_MS;
+  const to = Math.ceil(Math.max(...utcMsList) / SLOT_MS) * SLOT_MS;
+  return `${API}?latitude=${roundCoord(loc.lat)}&longitude=${roundCoord(loc.lon)}` +
+    `&minutely_15=temperature_2m,relative_humidity_2m,surface_pressure&timezone=UTC&start_minutely_15=${isoMinute(from)}&end_minutely_15=${isoMinute(to)}`;
 }
 
 function num(v, lo, hi, name) {
@@ -53,6 +73,26 @@ function num(v, lo, hi, name) {
 export function parseAmbient(json) {
   const c = json && json.current;
   if (!c) throw new Error('天氣資料缺少 current');
+  return toReading(c);
+}
+
+// One reading per time: the nearest slot, or null when that slot is empty or further away
+// than one slot (the reply does not cover that time).
+export function parseAmbientAt(json, utcMsList) {
+  const m = json && json.minutely_15;
+  if (!m || !Array.isArray(m.time)) throw new Error('天氣資料缺少 minutely_15');
+  const at = m.time.map((t) => Date.parse(`${t}Z`));
+  return utcMsList.map((ms) => {
+    let i = -1;
+    at.forEach((t, k) => { if (Number.isFinite(t) && (i < 0 || Math.abs(t - ms) < Math.abs(at[i] - ms))) i = k; });
+    if (i < 0 || Math.abs(at[i] - ms) > SLOT_MS) return null;
+    const c = { time: m.time[i] };
+    for (const k of ['temperature_2m', 'relative_humidity_2m', 'surface_pressure']) c[k] = m[k] ? m[k][i] : null;
+    return Object.values(c).some((v) => v === null || v === undefined) ? null : toReading(c);
+  });
+}
+
+function toReading(c) {
   return {
     tempC: num(c.temperature_2m, -40, 60, 'temperature_2m'),
     rhPct: num(c.relative_humidity_2m, 0, 100, 'relative_humidity_2m'),
@@ -62,14 +102,26 @@ export function parseAmbient(json) {
   };
 }
 
-export async function fetchAmbient(loc, { fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
+export async function fetchAmbient(loc, opts) {
   if (!loc) throw new Error('未設定地點');
+  return withPlace(loc, parseAmbient(await getJson(ambientUrl(loc), opts)));
+}
+
+// Conditions at past times (see parseAmbientAt), in one request.
+export async function fetchAmbientAt(loc, utcMsList, opts) {
+  const json = await getJson(ambientAtUrl(loc, utcMsList), opts);
+  return parseAmbientAt(json, utcMsList).map((r) => r && withPlace(loc, r));
+}
+
+const withPlace = (loc, reading) => (loc.place ? { ...reading, place: loc.place } : reading);
+
+async function getJson(url, { fetchImpl = globalThis.fetch, timeoutMs = 8000 } = {}) {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
-    const res = await fetchImpl(ambientUrl(loc), ctrl ? { signal: ctrl.signal } : {});
+    const res = await fetchImpl(url, ctrl ? { signal: ctrl.signal } : {});
     if (!res.ok) throw new Error(`天氣服務回應 ${res.status}`);
-    return parseAmbient(await res.json());
+    return await res.json();
   } finally {
     if (timer) clearTimeout(timer);
   }

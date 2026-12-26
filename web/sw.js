@@ -24,6 +24,7 @@ const ASSETS = [
   './src/plant.js',
   './src/plausibility.js',
   './src/weather.js',
+  './src/ambientfill.js',
   './src/hud.js',
   './src/setup.js',
   './src/pairing.js',
