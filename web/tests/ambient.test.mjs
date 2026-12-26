@@ -206,3 +206,14 @@ test('fill: a store that lost readings or marks never replaces the fuller packag
   const out2 = await fillAmbient(b.item, { ...deps, store: { ...b.store, getSessionEvents: async () => [] } });
   assert.deepEqual(out2.item.payload.summary_rows.map((x) => x.amb_c), [22, 22]);
 });
+
+test('fill: a bridge that answers with an error is still reached, so the session is sent', async () => {
+  const { store, item } = await queued();
+  const out = await fillAmbient(item, {
+    store,
+    fetchAt: async () => { throw new Error('weather down'); },
+    reachBridge: async () => { throw Object.assign(new Error('豆單找不到'), { answered: true }); }
+  });
+  assert.equal(out.error, 'weather down');
+  assert.equal(out.item.ambientChecked, true);
+});

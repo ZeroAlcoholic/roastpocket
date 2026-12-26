@@ -37,6 +37,7 @@ const ASSETS = [
   './src/calib.js',
   './src/beantag.js',
   './src/linkalert.js',
+  './src/sessionlock.js',
   './vendor/qrcode.mjs',
   './icons/favicon.svg',
   './icons/icon.svg',
@@ -55,7 +56,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      // Only this app's own old caches: other pages of the same github.io account share the list.
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('el600-pwa-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

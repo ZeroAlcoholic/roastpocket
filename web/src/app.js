@@ -21,13 +21,14 @@ import { LiveAssist, loadPlan, savePlan } from './assist.js';
 import { PlausibilityGuard } from './plausibility.js';
 import { AmbientCache, loadLocation, ambientLocation, saveLocation, parseLocation, formatAmbient, fetchAmbientAt } from './weather.js';
 import { fillAmbient } from './ambientfill.js';
+import { SessionLock } from './sessionlock.js';
 import { KnobBar, currentKnobs } from './knobs.js';
-import { linkAlert, linkHealthy, LINK_BUZZ, LINK_TEXT, LINK_TEXT_DRILL } from './linkalert.js';
+import { linkAlert, linkHealthy, shouldReopen, LINK_BUZZ, LINK_TEXTS } from './linkalert.js';
 import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES, PLANT_FC_C } from './plant.js';
 import { LocalStore } from './storage.js';
 import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
 import { parseSetup, encodeSetup, validateConfig, makeSecret } from './setup.js';
-import { resumePoint } from './recovery.js';
+import { resumePoint, sleptMs, MAX_FILL_SEC } from './recovery.js';
 import { OutboxRunner } from './outbox.js';
 import { archiveSession, hasEnded } from './archive.js';
 import { autoCloseReason, closeOnOpenReason, lastActivityUtc, AUTO_CLOSE_TEXT } from './autoclose.js';
@@ -73,6 +74,10 @@ let calibSessions = [];
 let liveCalibRows = new Map();
 const guard = new PlausibilityGuard();
 const ambient = new AmbientCache();
+const sessionLock = new SessionLock();
+const LOCKED_TEXT = '另一個分頁正在記錄，請回到那一頁';
+let lastTick = null; // { wall, mono } of the last sampling tick
+let hiddenSinceTick = false;
 let frozenShown = false;
 const FROZEN_TEXT = '讀值 45 秒未變，檢查探針';
 
@@ -139,7 +144,9 @@ async function acquireWakeLock() {
       wakeLock = await navigator.wakeLock.request('screen');
       wakeLock.addEventListener('release', () => { wakeLock = null; });
     }
-  } catch (_e) {}
+  } catch (err) {
+    setStatus(`螢幕常亮未啟用：${err.message}`);
+  }
 }
 
 // Full screen hides the status bar, the address bar and the navigation keys: on the phone
@@ -255,7 +262,7 @@ function updateUsbPill() {
 // it stays). A frozen-reading warning it covered comes back: its condition still holds.
 function clearLinkAlert() {
   const shown = $('alertBanner').textContent;
-  if (shown === LINK_TEXT || shown === LINK_TEXT_DRILL) setAlert(frozenShown ? FROZEN_TEXT : '');
+  if (LINK_TEXTS.includes(shown)) setAlert(frozenShown ? FROZEN_TEXT : '');
 }
 
 async function handleConnectClick() {
@@ -322,6 +329,9 @@ async function autoReconnect() {
 
 async function startSession() {
   if (session) return;
+  if (!(await sessionLock.acquire(500))) { setAlert(LOCKED_TEXT); return; }
+  // Tapped twice, or a stored session resumed while waiting.
+  if (session) return;
   setAlert('');
   const originMono = performance.now();
   const startedUtc = Date.now();
@@ -368,7 +378,7 @@ async function startSession() {
 }
 
 function scheduleNextTick() {
-  if (!session) return;
+  if (!session) { lastTick = null; return; }
   const targetMono = session.originMono + nextSlot * 1000;
   const delay = Math.max(10, targetMono - performance.now());
   pollTimer = setTimeout(runSlot, delay);
@@ -378,6 +388,16 @@ async function runSlot() {
   if (!session) return;
   const activeSession = session;
   try {
+    const tick = { wall: Date.now(), mono: performance.now() };
+    const slept = lastTick ? sleptMs({ wallMs: tick.wall - lastTick.wall, monoMs: tick.mono - lastTick.mono, wasHidden: hiddenSinceTick }) : 0;
+    lastTick = tick;
+    hiddenSinceTick = document.hidden;
+    if (slept) {
+      activeSession.originMono -= slept;
+      setStatus(`手機休眠 ${fmtClock(slept / 1000)}，已補回時間`);
+      // As after a reload: too long for a roast, so no row per second.
+      if (slept > MAX_FILL_SEC * 1000) nextSlot = Math.floor((tick.mono - activeSession.originMono) / 1000);
+    }
     const nowMono = performance.now();
     const curSlot = Math.floor((nowMono - activeSession.originMono) / 1000);
     if (curSlot > nextSlot) {
@@ -446,9 +466,14 @@ async function runSlot() {
       consecutiveFailSec += 1;
     }
     if (row.status === 'ok') lastOkAtMono = performance.now();
-    const link = linkAlert(noDeviceSec, { status: row.status, live: roast.live, canTap: !simMode });
+    const link = linkAlert(noDeviceSec, { status: row.status, live: roast.live, canTap: !simMode, failSec: consecutiveFailSec });
     noDeviceSec = link.noDevSec;
-    if (link.entered) setAlert(link.banner);
+    // Also when silent turns into gone (or back): the two need different actions.
+    const shownAlert = $('alertBanner').textContent;
+    if (link.entered || (link.banner && link.banner !== shownAlert && LINK_TEXTS.includes(shownAlert))) setAlert(link.banner);
+    if (!simMode && shouldReopen({ status: row.status, failSec: consecutiveFailSec })) {
+      usb.reopen().then(updateUsbPill, (err) => { updateUsbPill(); setStatus(`自動重連失敗：${err.message}`); });
+    }
     if (link.buzz) vibrate(LINK_BUZZ);
     if (link.left) clearLinkAlert();
 
@@ -510,9 +535,10 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   try {
     await store.putEvent(session.sessionId, ev);
   } catch (err) {
-    setAlert(`事件本機保存失敗：${err.message}`);
+    // The mark is already in the running session, and the archive is built from that: go on.
+    // Stopping here left a session that 結束 had ended but that nothing could close.
+    setAlert(`事件未存入本機：${err.message}（本頁仍有，收場前勿重新整理）`);
     vibrate([120, 60, 120]);
-    return false;
   }
 
   if (type === 'charge' || type === 'drop' || type === 'end') {
@@ -658,6 +684,9 @@ function resumeSession(prev, prevSamples, prevEvents) {
   $('startBar').classList.add('hidden');
   $('controls').classList.remove('hidden');
   setStatus(`已接續場次 · 中斷 ${fmtClock(at.gapSec)}`);
+  // The page opens already visible, so no visibilitychange will ask for it.
+  acquireWakeLock();
+  lastTick = null;
   scheduleNextTick();
 }
 
@@ -673,6 +702,7 @@ async function finalizeSession(closedBy = '') {
     : session;
   const closing = { store, meta, samples: samples.slice(), events: roast.events.slice() };
   session = null;
+  lastTick = null;
   // No sampling after this: nothing else would take the link banner down.
   clearLinkAlert();
   noDeviceSec = 0;
@@ -688,6 +718,8 @@ async function finalizeSession(closedBy = '') {
     setAlert(`封存失敗：${err.message}（資料仍在本機，重新整理會再封存一次）`);
     paintUi();
     return;
+  } finally {
+    sessionLock.free();
   }
   // Knob bar and drill bar sit outside the controls: repaint so they follow the closed session.
   paintUi();
@@ -1220,20 +1252,26 @@ async function boot() {
   };
 
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenSinceTick = true;
     if (document.visibilityState === 'visible' && session) {
       acquireWakeLock();
     }
   });
   window.addEventListener('online', () => {
     updateSysInfo();
-    syncPendingOutbox();
+    syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
   });
 
   // Sessions left open in the store, newest first. One that already has its 結束 mark is
   // archived now (the archive failed, or the page closed first): nothing more can be
   // recorded in it. So is one whose last activity was on another day (結束 forgotten).
   // One with no data is closed. The newest of the rest resumes.
-  for (const prev of await store.listActiveSessions()) {
+  let open = await store.listActiveSessions();
+  if (open.length && !(await sessionLock.acquire(3000))) {
+    setAlert(LOCKED_TEXT);
+    open = [];
+  }
+  for (const prev of open) {
     const prevSamples = await store.getSessionSamples(prev.sessionId);
     const prevEvents = await store.getSessionEvents(prev.sessionId);
     const why = closeOnOpenReason({ events: prevEvents, samples: prevSamples, nowUtc: Date.now(), startedUtc: prev.startedUtc });
@@ -1253,6 +1291,7 @@ async function boot() {
       resumeSession(prev, prevSamples, prevEvents);
     }
   }
+  if (!session) sessionLock.free();
 
   await renderOutbox();
   // After the drawer handlers exist: an imported setup runs the connection test at once.

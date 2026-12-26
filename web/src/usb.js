@@ -35,8 +35,18 @@ export async function readWithRetry(read, { firstMs = 400, retryMs = 300, pauseM
   return { ...(await read(retryMs)), tries: 2 };
 }
 
+// A USB transfer has no time limit of its own: with a wedged adapter it never settles, and the
+// sampling loop (or the connect button) would wait behind it for good.
+export const USB_LIMITS_MS = Object.freeze({ send: 800, open: 5000, close: 1500 });
+export function within(promise, ms, what) {
+  let timer;
+  const limit = new Promise((_ok, no) => { timer = setTimeout(() => no(new Error(`${what}逾時`)), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 export class El600UsbClient {
-  constructor({ onStatus, onDisconnect } = {}) {
+  constructor({ onStatus, onDisconnect, limits = USB_LIMITS_MS } = {}) {
+    this.limits = limits;
     this.onStatus = onStatus || (() => {});
     this.onDisconnect = onDisconnect || (() => {});
     this.device = null;
@@ -85,6 +95,13 @@ export class El600UsbClient {
     return !!(await this._openPermitted());
   }
 
+  // Connected but silent (the chip lost its settings in a power dip, a jammed transfer): open
+  // the same adapter again. A failure leaves it disconnected, and tryAutoReconnect takes over.
+  async reopen() {
+    if (!this.connected || this.connecting) return false;
+    return !!(await this._openDevice(this.device));
+  }
+
   // Opens the adapter Chrome already allows. null: there is none, or a connect was already
   // in progress (it reports for itself).
   async _openPermitted() {
@@ -98,39 +115,7 @@ export class El600UsbClient {
     this.connecting = true;
     try {
       await this.close();
-      await dev.open();
-      if (!dev.configuration) {
-        await dev.selectConfiguration(1);
-      }
-      let chosenIf = null;
-      let inEp = null;
-      let outEp = null;
-      for (const iface of dev.configuration.interfaces) {
-        for (const alt of iface.alternates) {
-          if (alt.interfaceClass !== 0xff) continue;
-          let candidateIn = null;
-          let candidateOut = null;
-          for (const ep of alt.endpoints) {
-            if (ep.type !== 'bulk') continue;
-            if (ep.direction === 'in') candidateIn = ep.endpointNumber;
-            else if (ep.direction === 'out') candidateOut = ep.endpointNumber;
-          }
-          if (candidateIn !== null && candidateOut !== null) {
-            chosenIf = { num: iface.interfaceNumber, alt: alt.alternateSetting };
-            inEp = candidateIn;
-            outEp = candidateOut;
-            break;
-          }
-        }
-        if (chosenIf) break;
-      }
-      if (!chosenIf) throw new Error('找不到 CH340 串列端點');
-
-      await dev.claimInterface(chosenIf.num);
-      if (chosenIf.alt !== 0) {
-        await dev.selectAlternateInterface(chosenIf.num, chosenIf.alt);
-      }
-      const info = await initCh340(dev);
+      const { chosenIf, inEp, outEp, info } = await within(this._prepare(dev), this.limits.open, 'USB 開啟');
 
       this.device = dev;
       this.interfaceNumber = chosenIf.num;
@@ -148,11 +133,50 @@ export class El600UsbClient {
       this.onStatus('已連線 CH340', this.initInfo);
       return this.initInfo;
     } catch (err) {
-      await this.close();
+      // this.device is not set yet: close the adapter itself, which also ends a hung transfer.
+      await this._closeDevice(dev, null);
       throw err;
     } finally {
       this.connecting = false;
     }
+  }
+
+  // Opens and sets up the adapter; touches no state of this object, so an attempt that was
+  // given up on cannot come back later and overwrite a newer connection.
+  async _prepare(dev) {
+    await dev.open();
+    if (!dev.configuration) {
+      await dev.selectConfiguration(1);
+    }
+    let chosenIf = null;
+    let inEp = null;
+    let outEp = null;
+    for (const iface of dev.configuration.interfaces) {
+      for (const alt of iface.alternates) {
+        if (alt.interfaceClass !== 0xff) continue;
+        let candidateIn = null;
+        let candidateOut = null;
+        for (const ep of alt.endpoints) {
+          if (ep.type !== 'bulk') continue;
+          if (ep.direction === 'in') candidateIn = ep.endpointNumber;
+          else if (ep.direction === 'out') candidateOut = ep.endpointNumber;
+        }
+        if (candidateIn !== null && candidateOut !== null) {
+          chosenIf = { num: iface.interfaceNumber, alt: alt.alternateSetting };
+          inEp = candidateIn;
+          outEp = candidateOut;
+          break;
+        }
+      }
+      if (chosenIf) break;
+    }
+    if (!chosenIf) throw new Error('找不到 CH340 串列端點');
+
+    await dev.claimInterface(chosenIf.num);
+    if (chosenIf.alt !== 0) {
+      await dev.selectAlternateInterface(chosenIf.num, chosenIf.alt);
+    }
+    return { chosenIf, inEp, outEp, info: await initCh340(dev) };
   }
 
   _startRxLoop(dev, inEp, gen) {
@@ -188,11 +212,12 @@ export class El600UsbClient {
       return { status: 'missed', raw257: null, tempC: null, rttMs: null, reason: '前筆尚未結束' };
     }
     this.inFlight = true;
+    const gen = this._rxGen;
     try {
       // Discard any stale/late bytes before transmitting a fresh read.
       this._rxBuf.length = 0;
       const sentAt = performance.now();
-      const out = await this.device.transferOut(this.outEp, fixedQuery());
+      const out = await within(this.device.transferOut(this.outEp, fixedQuery()), this.limits.send, 'USB 送出');
       if (out.status !== 'ok') {
         throw new Error(`送出失敗(${out.status})`);
       }
@@ -213,7 +238,8 @@ export class El600UsbClient {
       this._rxBuf.length = 0;
       return { ...parsed, rttMs };
     } catch (err) {
-      this._handleLost(err.message || 'USB 傳輸失敗');
+      // Only this connection's own failure: the link may have been reopened meanwhile.
+      if (this._rxGen === gen) this._handleLost(err.message || 'USB 傳輸失敗');
       return { status: 'write_fail', raw257: null, tempC: null, rttMs: null, reason: err.message || '傳輸失敗' };
     } finally {
       this.inFlight = false;
@@ -248,13 +274,15 @@ export class El600UsbClient {
     this.inEp = null;
     this.outEp = null;
     this._rxBuf = [];
-    if (dev) {
-      try {
-        if (ifNum !== null) await dev.releaseInterface(ifNum);
-      } catch (_e) {}
-      try {
-        await dev.close();
-      } catch (_e) {}
-    }
+    if (dev) await this._closeDevice(dev, ifNum);
+  }
+
+  async _closeDevice(dev, ifNum) {
+    try {
+      if (ifNum !== null) await within(dev.releaseInterface(ifNum), this.limits.close, 'USB 釋放');
+    } catch (_e) {}
+    try {
+      await within(dev.close(), this.limits.close, 'USB 關閉');
+    } catch (_e) {}
   }
 }

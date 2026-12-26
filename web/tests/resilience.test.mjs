@@ -378,3 +378,118 @@ test('samples.csv: tries is the last column; rows without it stay well-formed', 
   assert.equal(csv[2].split(',').length, cols.length);
   assert.equal(csv[2].split(',').pop(), '');
 });
+
+// An adapter with the calls El600UsbClient makes. hang: names of calls that never settle until
+// the adapter is closed.
+function fakeAdapter(hang) {
+  const pending = [];
+  const never = () => new Promise((_ok, no) => pending.push(no));
+  const dev = {
+    opened: 0,
+    configuration: { interfaces: [{ interfaceNumber: 0, alternates: [{ interfaceClass: 0xff, alternateSetting: 0, endpoints: [{ type: 'bulk', direction: 'in', endpointNumber: 2 }, { type: 'bulk', direction: 'out', endpointNumber: 2 }] }] }] },
+    open: async () => { dev.opened++; },
+    close: async () => { while (pending.length) pending.pop()(new Error('closed')); },
+    claimInterface: async () => {},
+    releaseInterface: async () => {},
+    controlTransferOut: () => (hang.has('init') ? never() : Promise.resolve({ status: 'ok' })),
+    controlTransferIn: async () => ({ status: 'ok', data: new DataView(new ArrayBuffer(2)) }),
+    transferIn: never,
+    transferOut: () => (hang.has('send') ? never() : Promise.resolve({ status: 'ok' }))
+  };
+  return dev;
+}
+const LIMITS = { send: 30, open: 40, close: 30 };
+
+test('usb: a transfer that never settles ends as a lost link; the adapter opens again', async () => {
+  const hang = new Set(['send']);
+  const lost = [];
+  const usb = new El600UsbClient({ onDisconnect: (r) => lost.push(r), limits: LIMITS });
+  const dev = fakeAdapter(hang);
+  await usb._openDevice(dev);
+  assert.equal((await usb.queryOnce(20)).status, 'write_fail');
+  assert.equal(usb.connected, false);
+  assert.match(lost[0], /逾時/);
+  assert.equal((await usb.queryOnce(20)).status, 'no_device');
+  hang.clear();
+  assert.ok(await usb._openDevice(dev));
+  assert.equal((await usb.queryOnce(20)).status, 'timeout', 'sent again: only the answer is missing');
+  await usb.close();
+});
+
+test('usb: a setup that hangs gives the connect button back', async () => {
+  const hang = new Set(['init']);
+  const usb = new El600UsbClient({ limits: LIMITS });
+  const dev = fakeAdapter(hang);
+  await assert.rejects(() => usb._openDevice(dev), /逾時/);
+  assert.equal(usb.connecting, false);
+  assert.equal(usb.connected, false);
+  hang.clear();
+  assert.ok(await usb._openDevice(dev));
+  assert.equal(await usb.reopen(), true);
+  assert.equal(dev.opened, 3);
+  assert.equal(usb.connected, true);
+  await usb.close();
+  assert.equal(await usb.reopen(), false, 'nothing to reopen when disconnected');
+});
+
+test('link alert: a connected adapter that gives no reading is reported too, a short miss is not', async () => {
+  const { linkAlert, shouldReopen, SILENT_SEC, SILENT_TEXT, LINK_TEXT, REOPEN_EVERY_SEC } = await import('../src/linkalert.js');
+  let n = 0;
+  let entered = 0;
+  for (let f = 1; f <= SILENT_SEC; f++) {
+    const a = linkAlert(n, { status: 'timeout', live: true, failSec: f });
+    n = a.noDevSec;
+    if (f < SILENT_SEC) assert.equal(a.banner, '');
+    else { assert.equal(a.banner, SILENT_TEXT); assert.ok(a.entered && a.buzz); }
+    entered += a.entered ? 1 : 0;
+  }
+  assert.equal(entered, 1);
+  assert.equal(linkAlert(n, { status: 'no_device', live: true, failSec: SILENT_SEC + 1 }).banner, LINK_TEXT);
+  assert.ok(linkAlert(n, { status: 'ok', live: true, failSec: 0 }).left);
+  assert.equal(shouldReopen({ status: 'timeout', failSec: REOPEN_EVERY_SEC }), true);
+  assert.equal(shouldReopen({ status: 'timeout', failSec: REOPEN_EVERY_SEC - 1 }), false);
+  assert.equal(shouldReopen({ status: 'no_device', failSec: REOPEN_EVERY_SEC }), false);
+  assert.equal(shouldReopen({ status: 'ok', failSec: 0 }), false);
+});
+
+test('phone sleep: time asleep is found only for a page that was hidden; clock corrections in view are not', async () => {
+  const { sleptMs } = await import('../src/recovery.js');
+  assert.equal(sleptMs({ wallMs: 301000, monoMs: 1000, wasHidden: true }), 300000);
+  assert.equal(sleptMs({ wallMs: 301000, monoMs: 1000, wasHidden: false }), 0);
+  assert.equal(sleptMs({ wallMs: 60000, monoMs: 60000, wasHidden: true }), 0, 'hidden but awake: the clock ran on');
+  assert.equal(sleptMs({ wallMs: -5000, monoMs: 1000, wasHidden: true }), 0, 'clock set back');
+});
+
+// navigator.locks for one name, as the browser queues it.
+function fakeLocks() {
+  const queue = [];
+  let busy = false;
+  const next = () => {
+    if (busy || !queue.length) return;
+    busy = true;
+    const q = queue.shift();
+    Promise.resolve(q.fn()).then(() => { busy = false; q.done(); next(); });
+  };
+  return { request: (_name, { signal }, fn) => new Promise((done, no) => {
+    const q = { fn, done };
+    queue.push(q);
+    signal.addEventListener('abort', () => { const i = queue.indexOf(q); if (i >= 0) { queue.splice(i, 1); no(new Error('aborted')); } });
+    next();
+  }) };
+}
+
+test('session lock: a second page is refused, waits out a page that is closing, and gets it once free', async () => {
+  const { SessionLock } = await import('../src/sessionlock.js');
+  const locks = fakeLocks();
+  const a = new SessionLock(locks);
+  const b = new SessionLock(locks);
+  assert.deepEqual(await Promise.all([a.acquire(20), a.acquire(20)]), [true, true], 'asked twice at once');
+  assert.equal(await a.acquire(20), true, 'already held');
+  assert.equal(await b.acquire(20), false);
+  setTimeout(() => a.free(), 20);
+  assert.equal(await b.acquire(500), true);
+  assert.equal(await a.acquire(20), false);
+  b.free();
+  assert.equal(await a.acquire(200), true);
+  assert.equal(await new SessionLock(undefined).acquire(20), true, 'browser without locks');
+});

@@ -46,8 +46,11 @@ export async function fillAmbient(item, { store, fetchAt, reachBridge }) {
     try {
       await reachBridge();
     } catch (down) {
-      await store.updateOutbox(item.sessionId, { unsent: true });
-      throw down;
+      // An answer that is an error (the bean list cannot be read) is still an answer.
+      if (!down.answered) {
+        await store.updateOutbox(item.sessionId, { unsent: true });
+        throw down;
+      }
     }
   }
   // Stored before the upload starts, so a page closed half way cannot change the package

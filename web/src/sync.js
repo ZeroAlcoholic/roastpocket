@@ -156,7 +156,8 @@ export async function postToBridge(cfg, action, payload = {}, fetchImpl = global
     throw new Error(`伺服器回應非 JSON (HTTP ${res.status}): ${text.slice(0, 120)}`);
   }
   if (!res.ok || !json.ok) {
-    throw new Error(json.error || `上傳失敗 (HTTP ${res.status})`);
+    // answered: the bridge was reached and said no (unlike no network, a timeout, a login page).
+    throw Object.assign(new Error(json.error || `上傳失敗 (HTTP ${res.status})`), { answered: true });
   }
   return json;
 }
