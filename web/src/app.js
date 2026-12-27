@@ -22,6 +22,7 @@ import { LiveAssist, loadPlan, savePlan } from './assist.js';
 import { PlausibilityGuard } from './plausibility.js';
 import { AmbientCache, loadLocation, ambientLocation, saveLocation, parseLocation, formatAmbient, fetchAmbientAt } from './weather.js';
 import { fillAmbient } from './ambientfill.js';
+import { watchUpdate } from './update.js';
 import { SessionLock } from './sessionlock.js';
 import { KnobBar, currentKnobs } from './knobs.js';
 import { linkAlert, linkHealthy, shouldReopen, LINK_BUZZ, LINK_TEXTS } from './linkalert.js';
@@ -737,7 +738,8 @@ async function finalizeSession(closedBy = '') {
   paintUi();
   await renderOutbox();
   // Not awaited: the upload can take minutes on a slow network and reports for itself.
-  syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
+  // A version that arrived during the session takes over once the upload has had its turn.
+  syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`)).then(() => applyUpdate());
 }
 
 let ambientNote = ''; // why the last upload run left outdoor conditions empty
@@ -964,7 +966,7 @@ function updateSysInfo() {
   const online = navigator.onLine ? '在線' : '離線';
   $('sysInfo').innerHTML =
     `安全來源：${secure} · WebUSB：${webusb}<br>` +
-    `本機保存：IndexedDB (strict) / ${persist} · 網路：${online}`;
+    `本機保存：IndexedDB (strict) / ${persist} · 網路：${online}<br>版本：${document.querySelector('meta[name="ver"]')?.content || '—'}`;
 }
 
 function openDrawer() {
@@ -1021,11 +1023,14 @@ function applyTakenSetup(taken) {
 
 // --- Bootstrapping ---
 
+let applyUpdate = () => {}; // reloads into a version that arrived during a session
+
 async function boot() {
   const takenSetup = takeSetupFromAddress();
   if ('serviceWorker' in navigator && window.isSecureContext) {
     // The page names its own service worker: the deploy build gives it a private file name.
     const sw = document.querySelector('meta[name="sw"]');
+    applyUpdate = watchUpdate({ sw: navigator.serviceWorker, isBusy: () => !!session, reload: () => location.reload(), notify: setStatus });
     if (sw) navigator.serviceWorker.register(sw.content).catch((err) => setStatus(`離線快取未啟用：${err.message}`));
     else setStatus('離線快取未啟用：頁面缺少 sw 設定');
   }

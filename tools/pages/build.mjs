@@ -64,6 +64,8 @@ export function buildSite(outDir, slug, version) {
   let html = read('app.html');
   html = rewrite(html, 'app.html', 'href="manifest.webmanifest"', `href="${manifest}"`);
   html = rewrite(html, 'app.html', '<meta name="sw" content="sw.js">', `<meta name="sw" content="${worker}">`);
+  // The page names its own version: the cache list can already hold a newer one.
+  html = rewrite(html, 'app.html', '<meta name="ver" content="dev">', `<meta name="ver" content="${version.slice(0, 7)}">`);
   writeFileSync(path.join(outDir, page), html);
 
   const mf = JSON.parse(read('manifest.webmanifest'));
