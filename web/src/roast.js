@@ -218,7 +218,13 @@ export class RoastStateMachine {
           this.crack2Ms = null;
         }
       }
-      this.lastEvent = null;
+      // The mark before it is the latest again, as in effectiveEvents: an automatic charge
+      // must stay undoable after a bean or knob note made on top of it was taken back. A
+      // tapped mark that old is past its 10 s anyway. Not past a charge taken back: the
+      // batch before it has lost its times here, so its drop cannot be reopened.
+      const left = effectiveEvents(this.events);
+      const prev = left.length ? left[left.length - 1] : null;
+      this.lastEvent = target && target.event !== 'charge' && prev && prev.event !== 'end' ? prev : null;
       return;
     }
     if (t === 'charge') {

@@ -199,3 +199,112 @@ test('reference comparison: identical curves agree, a hotter batch shows its off
   const d = compareToReference(hot, ref);
   assert.ok(Math.abs(d.rmseC - 3) < 1e-9 && Math.abs(d.nowDeltaC - 3) < 1e-9);
 });
+
+// --- Plunge test for CHARGE: needs no history, survives lost readings and link holes ---
+import { plungeCharge, PLUNGE } from '../src/detect.js';
+
+// A drum on a level, then beans in at chargeSec: the reading falls fallRate °C/s.
+// lost: seconds whose reading is missing.
+function plungeCurve({ levelSec = 3, level = 200, fallRate = 3, fallSec = 12, lost = [] } = {}) {
+  const times = [];
+  const temps = [];
+  for (let s = 0; s <= levelSec + fallSec; s++) {
+    times.push(s * 1000);
+    temps.push(lost.includes(s) ? null : level - Math.max(0, s - levelSec) * fallRate);
+  }
+  return { times, temps, chargeMs: levelSec * 1000 };
+}
+const firstPlunge = ({ times, temps }) => {
+  for (let i = 0; i < times.length; i++) {
+    const p = plungeCharge(times, temps, i);
+    if (p) return { ...p, seenMs: times[i] };
+  }
+  return null;
+};
+
+test('plunge: a charge is found within seconds with almost no history, at the last reading on the level', () => {
+  for (const levelSec of [0, 1, 3, 40]) {
+    const c = plungeCurve({ levelSec });
+    const p = firstPlunge(c);
+    assert.ok(p, `history ${levelSec} s`);
+    assert.equal(p.tMs, c.chargeMs);
+    assert.equal(p.approx, false);
+    assert.ok(p.seenMs - c.chargeMs <= 3000, `seen ${p.seenMs - c.chargeMs} ms after`);
+  }
+});
+
+test('plunge: lost readings during the fall delay it by the lost time at most', () => {
+  for (const lost of [[4], [5], [4, 5], [5, 6]]) {
+    const c = plungeCurve({ lost });
+    const p = firstPlunge(c);
+    assert.ok(p, `lost ${lost}`);
+    assert.equal(p.tMs, c.chargeMs);
+    assert.ok(p.seenMs - c.chargeMs <= 3000 + lost.length * 1000, `lost ${lost}: seen ${p.seenMs - c.chargeMs} ms after`);
+  }
+});
+
+test('plunge: a link hole over the charge moment still gives a charge, timed inside the hole and marked approximate', () => {
+  for (const [from, to] of [[2, 8], [1, 12], [3, 6]]) {
+    const lost = [];
+    for (let s = from; s <= to; s++) lost.push(s);
+    const c = plungeCurve({ levelSec: 3, fallSec: 25, lost });
+    const p = firstPlunge(c);
+    assert.ok(p, `hole ${from}-${to}`);
+    assert.equal(p.approx, true);
+    assert.ok(p.tMs >= (from - 1) * 1000 && p.tMs <= (to + 1) * 1000, `hole ${from}-${to}: ${p.tMs}`);
+    assert.equal(p.tempC, 200, 'the level before the hole is the charge temperature');
+  }
+});
+
+test('plunge: not a charge - one low reading, a slow fall, a level that only steps down once', () => {
+  const none = (temps, why) => {
+    const times = temps.map((_, k) => k * 1000);
+    for (let i = 0; i < temps.length; i++) assert.equal(plungeCharge(times, temps, i), null, `${why} at ${i}`);
+  };
+  none([200, 200, 200, 188, 200, 200, 200], 'single low reading');
+  none([200, 200, 188, 188, 188, 188], 'one step down, then level');
+  none([200, 200, 197, 194, 200, 200, 200], 'two low readings that come back');
+  none([200, null, null, null, null, 196, 195, 194, 200, 200], 'lower after a hole, two steps down, back up');
+  // An emptied drum or a roaster switched off: a long way down, never fast.
+  none(Array.from({ length: 80 }, (_, k) => 210 - k * (PLUNGE.rateCPerS * 0.7)), 'slow fall');
+  none([200, 200.4, 199.7, 200.3, 199.6, 200.2, 199.8], 'noise on a level');
+  none([200, null, null, null, null, null, 196, 196, 196], 'lower after a hole but not falling');
+});
+
+test('plunge: the slow start of a fall hidden in lost readings does not hide the charge', () => {
+  // Readings lost while the fall starts: the step over them is an average below the fast rate.
+  const times = [0, 1000, 4000, 5000, 6000, 7000, 8000];
+  const temps = [200, 200, 197.2, 193, 189, 185, 181];
+  let hit = null;
+  for (let i = 0; i < times.length && !hit; i++) hit = plungeCharge(times, temps, i);
+  assert.ok(hit);
+  assert.equal(hit.tMs, 1000);
+  // A hole the reading comes out of clearly lower, by less than a fast fall over its length.
+  const t2 = [0, 1000, 6000, 7000, 8000, 9000];
+  const c2 = [200, 200, 197, 194, 191, 188];
+  let hit2 = null;
+  for (let i = 0; i < t2.length && !hit2; i++) hit2 = plungeCharge(t2, c2, i);
+  assert.ok(hit2 && hit2.approx && hit2.tMs >= 1000 && hit2.tMs <= 6000);
+});
+
+test('plunge: the middle of a fall is not a second charge (the knee is where the level ends)', () => {
+  // Falling fast, one slow step, fast again: the only knee is the first one.
+  const temps = [200, 200, 197, 194, 191, 188, 187.4, 184.4, 181.4, 178.4, 175.4, 172.4];
+  const times = temps.map((_, k) => k * 1000);
+  const hits = new Set();
+  for (let i = 0; i < temps.length; i++) { const p = plungeCharge(times, temps, i); if (p) hits.add(p.tMs); }
+  assert.deepEqual([...hits], [1000]);
+});
+
+test('detector: a charge 10 s after the session opens, and one right after a 30 s link hole, are found on time', () => {
+  for (const sc of MATRIX.slice(0, 12)) {
+    const { samples, truth } = simulateRoast(sc);
+    const chargeMs = truth.chargeSec * 1000;
+    const late = samples.filter((s) => s.tMs >= chargeMs - 10000);
+    const a = detectEvents(late).charge;
+    assert.ok(a && Math.abs(a.tMs - chargeMs) <= 3000 && a.atMs - chargeMs <= 8000, `${sc.id}: short history`);
+    const holed = samples.map((s) => (s.tMs >= chargeMs - 40000 && s.tMs < chargeMs - 10000 ? { ...s, status: 'no_device', tempC: null } : s));
+    const b = detectEvents(holed).charge;
+    assert.ok(b && Math.abs(b.tMs - chargeMs) <= 3000 && b.atMs - chargeMs <= 8000, `${sc.id}: after a link hole`);
+  }
+});

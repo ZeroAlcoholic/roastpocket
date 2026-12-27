@@ -128,6 +128,73 @@ export function trendBreak(times, temps, i, { thrC, minFallC, preSec = 30, postS
   return ev;
 }
 
+// Plunge test for CHARGE: cold beans pull the reading down several degrees a second, far
+// faster than an idle drum, a burner cycle or an emptied drum ever moves it. The test walks
+// back from the newest reading over consecutive fast-falling steps to the knee (the last
+// reading still on the level) and needs no history before it, so it works seconds after a
+// session opens or a lost link comes back, where the trend test has nothing to fit.
+// Steps are judged by time, not by count: a lost reading only makes one step longer.
+// Several fast steps in a row are required: a low reading or two (a dip the guard let
+// through) comes back up, beans do not.
+// A step over lost readings shows only their average, so the slow start of the fall hidden
+// in it is still walked through; so is a hole the reading came out of clearly lower.
+// A hole in the readings that hides the knee: the reading before the hole is the level, and
+// the charge time is placed inside the hole from the fall measured after it (approx).
+// A knee that sits on a slope already falling is the middle of a fall, not its start.
+export const PLUNGE = Object.freeze({
+  fallC: 5,          // total fall below the knee
+  rateCPerS: 1,      // every step since the knee falls at least this fast
+  fastSteps: 3,      // newest steps in a row that must be fast
+  sampleMs: 1500,    // a longer step spans lost readings
+  stepMaxMs: 3500,   // a longer step is a hole in the readings
+  preWinMs: 6000     // how far before the knee the level is checked
+});
+
+// Returns { idx, tMs, tempC, approx } or null. idx: the knee; tMs: the charge time.
+export function plungeCharge(times, temps, i, P = PLUNGE) {
+  if (typeof temps[i] !== 'number') return null;
+  const prevValid = (k) => { let q = k - 1; while (q >= 0 && typeof temps[q] !== 'number') q--; return q; };
+  let knee = i;
+  let fast = 0;
+  let afterHole = -1;
+  for (;;) {
+    const q = prevValid(knee);
+    if (q < 0) break;
+    const dtMs = times[knee] - times[q];
+    if (dtMs <= 0) break;
+    if (dtMs > P.stepMaxMs) {
+      // Clearly lower after the hole (what the level check below would call a slope): the
+      // beans went in inside it.
+      if (fast >= P.fastSteps && temps[q] - temps[knee] >= P.fallC / 2) { afterHole = knee; knee = q; }
+      break;
+    }
+    const rate = (temps[q] - temps[knee]) / (dtMs / 1000);
+    if (rate < (dtMs > P.sampleMs ? P.rateCPerS / 2 : P.rateCPerS)) break;
+    knee = q;
+    fast++;
+  }
+  if (fast < P.fastSteps || temps[knee] - temps[i] < P.fallC) return null;
+  for (let r = prevValid(knee); r >= 0 && times[knee] - times[r] <= P.preWinMs; r = prevValid(r)) {
+    if (temps[r] - temps[knee] >= P.fallC / 2) return null;
+  }
+  if (afterHole < 0) return { idx: knee, tMs: times[knee], tempC: temps[knee], approx: false };
+  const rate = (temps[afterHole] - temps[i]) / ((times[i] - times[afterHole]) / 1000);
+  // The fall only slows down, so the rate measured after the hole gives the earliest moment
+  // the beans can have gone in; the end of the hole is the latest. The middle of the two
+  // halves the worst error.
+  const earliest = Math.max(times[knee], times[afterHole] - ((temps[knee] - temps[afterHole]) / rate) * 1000);
+  return { idx: knee, tMs: (earliest + times[afterHole]) / 2, tempC: temps[knee], approx: true };
+}
+
+// Is the newest step a fast fall (a plunge that may be starting)?
+export function fallingFast(times, temps, i, P = PLUNGE) {
+  let q = i - 1;
+  while (q >= 0 && typeof temps[q] !== 'number') q--;
+  if (q < 0 || typeof temps[i] !== 'number') return false;
+  const dtMs = times[i] - times[q];
+  return dtMs > 0 && dtMs <= P.stepMaxMs && (temps[q] - temps[i]) / (dtMs / 1000) >= P.rateCPerS;
+}
+
 export const TREND = Object.freeze({
   charge: { thrC: 3, minFallC: 5 },
   drop: { thrC: 1.5, minFallC: 1.5 }
@@ -273,8 +340,14 @@ export class EventDetector {
         const b = btBreak(this.temps, i, 'charge');
         if (b > 0) this.lastBreak.charge = i + 1 - b;
       }
-      const onset = trendBreak(this.times, this.temps, i, TREND.charge);
-      if (onset >= 0 && this.temps[onset] > this.g.chargeMinC) {
+      const plunge = plungeCharge(this.times, this.temps, i);
+      // While the reading is falling fast the plunge test is about to decide, and it places
+      // the charge better than the trend test does next to a hole: the trend test waits.
+      const onset = plunge || fallingFast(this.times, this.temps, i) ? -1 : trendBreak(this.times, this.temps, i, TREND.charge);
+      if (plunge && plunge.tempC > this.g.chargeMinC) {
+        this.chargeIdx = plunge.idx;
+        out.push({ type: 'charge', tMs: plunge.tMs, tempC: plunge.tempC, atMs: sample.tMs, method: plunge.approx ? 'plunge-gap' : 'plunge' });
+      } else if (onset >= 0 && this.temps[onset] > this.g.chargeMinC) {
         const r = this._resolve('charge', onset);
         this.chargeIdx = r.idx;
         this._suggest(out, 'charge', r.idx, r.method, sample.tMs);

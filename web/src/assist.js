@@ -13,10 +13,14 @@ import { knobMarks, heatCutAfter } from './knobs.js';
 import { hint, holdHint, autoCrack, chargeHint, chargeBuzz, fallingFast } from './hints.js';
 import { batchHasBean } from './beantag.js';
 import { crossingAfter } from './gapfill.js';
-import { extractBatches } from './roast.js';
+import { extractBatches, isAutoMark } from './roast.js';
 
 const PLAN_KEY = 'el600.plan';
 const SUGGEST_TTL_MS = 90000;
+// A charge taken back is found again from the same fall at the same moment (the plunge test
+// returns the same knee, the trend test an onset a few seconds from it). Only that is
+// held back: beans that really go in shortly after must still be recorded.
+const REDETECT_MS = 10000;
 // The batch summary covers the chart. After this long the chart comes back by itself, so
 // the next charge is watched on the curve without a tap (the coach line reopens it).
 export const SUMMARY_SHOW_MS = 30000;
@@ -62,6 +66,7 @@ export class LiveAssist {
     this.hintState = null;
     this.fcAuto = null;
     this.buzzed = new Set();
+    this.undoneCharges = [];
     this._bindCursor();
   }
 
@@ -69,6 +74,7 @@ export class LiveAssist {
     this.detector.reset();
     this.pending = null;
     this.dismissed.clear();
+    this.undoneCharges = [];
     this.detectedLog = [];
     this.ref = null;
     this.lastSummaryBatch = 0;
@@ -95,7 +101,13 @@ export class LiveAssist {
       if (f.type === 'tp') continue;
       this.detectedLog.push({ ...f, batch: roast.batch + (f.type === 'charge' ? 1 : 0) });
       const wanted = (f.type === 'charge' && !roast.live) || (f.type === 'drop' && roast.live);
-      if (wanted && !this.dismissed.has(`${f.type}@${f.tMs}`)) {
+      if (wanted && f.type === 'charge') {
+        // A charge is recorded at once, marked automatic (撤回 takes it back at any time):
+        // while it waited for a tap the batch clock stood still and the roast marks were
+        // not on screen. One that was taken back is not recorded again from the same fall.
+        if (this.undoneCharges.some((ms) => Math.abs(ms - f.tMs) <= REDETECT_MS)) this.detector.forget('charge');
+        else Promise.resolve(this.d.record('charge', f.tMs, `auto-unconfirmed:${f.method}`)).then((ok) => { if (!ok) this.dropSuggestion(f); });
+      } else if (wanted && !this.dismissed.has(`${f.type}@${f.tMs}`)) {
         this.pending = f;
         if (navigator.vibrate) { try { navigator.vibrate([80, 60, 80]); } catch (_e) {} }
       }
@@ -108,6 +120,12 @@ export class LiveAssist {
       // Refused (session ended, out of order): forget it like a dismissed one.
       Promise.resolve(this.d.record(p.type, p.tMs, `auto-unconfirmed:${p.method}`)).then((ok) => { if (!ok) this.dropSuggestion(p); });
     }
+  }
+
+  // 撤回 took a mark back. An automatic charge is remembered, so the fall that produced it
+  // (still on the curve, and still falling) does not record it again a second later.
+  onUndo(ev) {
+    if (ev && ev.event === 'charge' && isAutoMark(ev)) this.undoneCharges.push(ev.press_ms);
   }
 
   // Dismissed or expired: the detector forgets its unconfirmed step, then follows the

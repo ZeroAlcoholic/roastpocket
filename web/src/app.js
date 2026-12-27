@@ -5,7 +5,7 @@
 // - IndexedDB durability: 'strict' + automatic offline outbox upload to Google Apps Script
 
 import { El600UsbClient, readWithRetry } from './usb.js';
-import { beanTagModel, renderBeanTag } from './beantag.js';
+import { beanTagModel, renderBeanTag, syncLiveSelect } from './beantag.js';
 import {
   HOLD_MS,
   UNDO_WINDOW_MS,
@@ -26,7 +26,7 @@ import { KnobBar, currentKnobs } from './knobs.js';
 import { linkAlert, linkHealthy, shouldReopen, LINK_BUZZ, LINK_TEXTS } from './linkalert.js';
 import { RoasterPlant, FaultyEl600, pollVirtual, FAULT_PROFILES, PLANT_FC_C } from './plant.js';
 import { LocalStore } from './storage.js';
-import { fmtClock, saveState, heroSubline, timerState, coachText } from './hud.js';
+import { fmtClock, saveState, heroSubline, timerState, coachText, clockText } from './hud.js';
 import { parseSetup, encodeSetup, validateConfig, makeSecret } from './setup.js';
 import { resumePoint, sleptMs, MAX_FILL_SEC } from './recovery.js';
 import { OutboxRunner } from './outbox.js';
@@ -236,26 +236,32 @@ function selectedBean() {
 
 // --- USB & Simulation ---
 
+// The link's state and the way to (re)connect are one control: a state label beside a
+// button that repeats it cost the top bar the room for the clock and the outdoor air.
 function updateUsbPill() {
-  const pill = $('usbPill');
   const btn = $('btnConnect');
-  if (simMode) {
-    pill.textContent = '模擬訊號';
-    pill.className = 'pill warn';
-    btn.textContent = '模擬中';
-    btn.disabled = true;
-    return;
-  }
-  btn.disabled = false;
-  if (usb && usb.connected) {
-    pill.textContent = 'EL600 已連線';
-    pill.className = 'pill ok';
-    btn.textContent = '已連線';
-  } else {
-    pill.textContent = consecutiveFailSec > 0 ? `斷線 ${consecutiveFailSec}s` : '未連線';
-    pill.className = consecutiveFailSec > 0 ? 'pill err' : 'pill off';
-    btn.textContent = consecutiveFailSec > 0 ? '重新連線' : '連 EL600';
-  }
+  const set = (text, level) => { btn.textContent = text; btn.className = `btn-sm link ${level}`; };
+  btn.disabled = simMode;
+  if (simMode) set('模擬訊號', 'warn');
+  else if (usb && usb.connected) set('已連線', 'ok');
+  else if (consecutiveFailSec > 0) set('重新連線', 'err');
+  else set('連 EL600', 'off');
+}
+
+// Top bar, outside any session too: the wall clock, and the outdoor air read when the page
+// opens and kept fresh. A charge takes its reading from the same cache (captureAmbient), so
+// the moment the beans go in does not depend on the network.
+let ambientTriedAt = 0;
+const AMBIENT_RETRY_MS = 60000;
+function paintTopInfo() {
+  $('clockText').textContent = clockText(new Date());
+  if (Date.now() - ambientTriedAt < AMBIENT_RETRY_MS) return;
+  ambientTriedAt = Date.now();
+  ambient.get(ambientLocation()).then((reading) => {
+    // No answer: the last reading stays, dimmed (outdoor air does not change by the minute).
+    if (reading || !$('ambText').textContent) $('ambText').textContent = formatAmbient(reading);
+    $('ambText').classList.toggle('stale', !reading);
+  });
 }
 
 // Takes the link banner down if it is still the one showing (another message written over
@@ -513,6 +519,7 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   const pressMs = Math.max(0, pressMono - session.originMono);
   const confirmMs = Math.max(pressMs, confirmMono - session.originMono);
   const bean = selectedBean();
+  const undone = type === 'undo' ? roast.lastEvent : null;
 
   const ev = roast.record(type, {
     pressMs,
@@ -549,8 +556,9 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
 
   const labelMap = {
     charge: `第 ${ev.batch} 鍋已入豆（${bean.beanName}）`,
-    yellow: '已記轉黃',
-    crack: '已記一爆',
+    // The time the tap put in place of the estimate, counted from the charge.
+    yellow: `轉黃 ${fmtClock((ev.press_ms - roast.chargeMs) / 1000)}`,
+    crack: `一爆 ${fmtClock((ev.press_ms - roast.chargeMs) / 1000)}`,
     crack2: '已記二爆',
     drop: `第 ${ev.batch} 鍋已下豆`,
     heat: `火力 → ${value}`,
@@ -561,6 +569,7 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
   };
   setStatus(labelMap[type] || '已記錄');
 
+  if (undone) assist.onUndo(undone);
   assist.syncRoast();
   // Calibration first: the summary card below uses the session's untapped-crack estimate.
   if (type === 'drop' || type === 'undo' || type === 'bean') {
@@ -789,6 +798,7 @@ function updateOutboxBadge(count) {
 
 function paintUi() {
   updateUsbPill();
+  paintTopInfo();
   const bat = readBattery();
   $('batText').textContent = bat.pct !== null ? `${bat.pct}%${bat.powered ? '⚡' : ''}` : '--%';
   const save = saveState({ active: !!session, savedSlot, nextSlot });
@@ -805,7 +815,6 @@ function paintUi() {
   const shownC = latestOk ? latest.tempC : heldC;
   btEl.innerHTML = `${shownC !== null ? shownC.toFixed(1) : '---.-'}<span class="unit">°C</span>`;
   btEl.classList.toggle('stale', !latestOk);
-  const amb = session && session.ambient && roast.batch > 0 ? session.ambient[roast.batch] : null;
   const subNowSec = session ? (performance.now() - session.originMono) / 1000 : 0;
   const fcAuto = roast.live && roast.crackMs === null && assist.fcAuto ? assist.fcAuto : null;
   const fcAtMs = roast.live ? (roast.crackMs ?? (fcAuto ? fcAuto.tMs : null)) : null;
@@ -814,7 +823,6 @@ function paintUi() {
     latestOk,
     lastOk: lastOkSample && session ? { tSec: lastOkSample.tMs / 1000, tempC: lastOkSample.tempC } : null,
     nowSec: subNowSec,
-    ambientText: amb ? formatAmbient(amb) : '',
     sinceFcSec,
     fcApprox: !!fcAuto,
     riseC: latestOk && fcAtMs !== null && assist.fcTemp && assist.fcTemp.tMs === fcAtMs && assist.fcTemp.tempC !== null
@@ -834,7 +842,8 @@ function paintUi() {
   const nowRelMs = session ? Math.max(0, performance.now() - session.originMono) : 0;
   const timer = timerState({ active: !!session, live: roast.live, batch: roast.batch, nowMs: nowRelMs, chargeMs: roast.chargeMs, lastDropMs: roast.lastDropMs });
   const liveBatch = roast.live && roast.chargeMs !== null ? extractBatches(roast.events).slice(-1)[0] : null;
-  renderBeanTag($('beanTag'), beanTagModel({ batch: liveBatch || null, selected: selectedBean(), catalog: catalogBeans }));
+  renderBeanTag($('beanTag'), beanTagModel({ batch: liveBatch || null, selected: selectedBean(), catalog: catalogBeans }), { live: !!liveBatch });
+  syncLiveSelect($('beanLive'), $('beanSelect'), { show: !!liveBatch, beanId: liveBatch ? liveBatch.beanId : '' });
 
   $('timerLabel').textContent = timer.label;
   $('timerVal').textContent = timer.value;
@@ -1044,7 +1053,8 @@ async function boot() {
     record: (type, tMs, note) => {
       if (!session) return Promise.resolve(false);
       return recordHumanEvent(type, { pressMono: session.originMono + tMs, confirmMono: performance.now(), note }).then((ok) => {
-        if (ok && note.startsWith('auto-unconfirmed')) setStatus(type === 'charge' ? '自動記入豆 · 可撤回' : '自動記下豆 · 可撤回');
+        // ≈: the link was down when the beans went in, so the time is an estimate.
+        if (ok && note.startsWith('auto-unconfirmed')) setStatus(type === 'charge' ? `自動記入豆${note.endsWith('plunge-gap') ? '≈' : ''} · 可撤回` : '自動記下豆 · 可撤回');
         return ok;
       });
     }
@@ -1103,6 +1113,21 @@ async function boot() {
   $('btnStartSession').onclick = startSession;
   $('btnYellow').onclick = () => recordHumanEvent('yellow', { pressMono: performance.now(), confirmMono: performance.now() });
   $('beanSelect').addEventListener('change', () => { saveBeanPick(); paintUi(); });
+  // The bean list over the bean tag, while a batch is in the drum: the choice goes to that
+  // batch (撤回 takes it back) and stays chosen for the next one.
+  $('beanLive').addEventListener('change', () => {
+    const before = $('beanSelect').value;
+    $('beanSelect').value = $('beanLive').value;
+    saveBeanPick();
+    $('beanLive').blur();
+    recordHumanEvent('bean', { pressMono: performance.now(), confirmMono: performance.now() }).then((ok) => {
+      if (ok) return;
+      // Not recorded: the batch keeps its bean, so the next batch keeps its pick too.
+      $('beanSelect').value = before;
+      saveBeanPick();
+      paintUi();
+    });
+  });
   $('inGram').addEventListener('change', saveBeanPick);
   { const pick = loadBeanPick(); if (pick && Number(pick.g) > 0) $('inGram').value = pick.g; }
   // Between batches the coach line, or the 下豆後 timer (the coach line is hidden in
@@ -1259,6 +1284,7 @@ async function boot() {
   });
   window.addEventListener('online', () => {
     updateSysInfo();
+    ambientTriedAt = 0;
     syncPendingOutbox().catch((err) => setStatus(`上傳未完成：${err.message}`));
   });
 
@@ -1300,6 +1326,8 @@ async function boot() {
   window.addEventListener('hashchange', () => applyTakenSetup(takeSetupFromAddress()));
   paintUi();
   drawCurve();
+  // Outside a session nothing else repaints: the clock still has to move.
+  setInterval(paintTopInfo, 5000);
   // Network work last and not awaited: a slow network must not hold the first paint.
   // Sessions archived while offline upload here (no 'online' event fires when the app
   // starts already online).

@@ -65,11 +65,18 @@ html, body {
 /* ---------- Top bar ---------- */
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
 .top-left, .top-right { display: flex; align-items: center; gap: 6px; }
-.pill { display: inline-block; padding: 4px 9px; border-radius: 999px; font-size: 13px; font-weight: 700; background: var(--slate); color: var(--mute); }
-.pill.ok { background: #144d38; color: #9df5ca; }
-.pill.warn { background: #5a3c12; color: #ffd48a; }
-.pill.err { background: #5e1d1d; color: #ffb3aa; }
 .meta { font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
+/* Wall clock and outdoor air: read from the stand, so the clock is as bright as the numbers. */
+.clock { font-size: 16px; font-weight: 800; color: var(--text); }
+.amb { color: #cfe7da; font-weight: 600; white-space: nowrap; }
+.amb.stale { color: var(--mute); font-weight: 400; }
+/* Link state on the connect button itself (always with its word). */
+.btn-sm.link { font-weight: 700; white-space: nowrap; }
+.btn-sm.link.ok { background: #144d38; border-color: #278868; color: #9df5ca; }
+.btn-sm.link.ok::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--st-good); }
+.btn-sm.link.off { background: var(--teal); border-color: #278868; }
+.btn-sm.link.warn { background: #5a3c12; border-color: #8a621c; color: #ffd48a; opacity: 1; }
+.btn-sm.link.err { background: #5e1d1d; border-color: #963232; color: #ffb3aa; }
 /* Save indicator: a quiet green dot while saving keeps up; words only when it falls behind. */
 .save { display: inline-flex; align-items: center; gap: 5px; }
 .save::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--st-good); }
@@ -93,13 +100,15 @@ html, body {
 .btn-sm:disabled { opacity: 0.4; cursor: default; }
 .btn-sm.icon { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .btn-sm.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.badge { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 999px; background: #c86420; color: #fff; font-size: 11px; }
+/* The count sits on the button's corner: it must not widen the top bar. */
+#btnSettings { position: relative; }
+.badge { position: absolute; top: -5px; right: -4px; padding: 1px 6px; border-radius: 999px; background: #c86420; color: #fff; font-size: 11px; line-height: 1.3; }
 
 .drill-bar { display: flex; gap: 4px; align-items: center; }
 .drill-tag { padding: 3px 7px; border-radius: 6px; background: #8a621c; color: #fff3d6; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .drill-bar .btn-sm { background: #4a3510; border-color: #8a621c; color: #ffe09e; }
 /* The drill bar carries the "not real data" mark while a drill runs. */
-body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { display: none; }
+body.drilling #simBanner, body.drilling #btnConnect { display: none; }
 
 /* ---------- Banners ---------- */
 .banner { padding: 7px 10px; border-radius: 8px; font-size: 13px; font-weight: 700; text-align: center; }
@@ -128,7 +137,12 @@ body.drilling #simBanner, body.drilling #usbPill, body.drilling #btnConnect { di
   border-radius: 12px;
 }
 .bt-wrap { grid-area: bt; min-width: 0; text-align: left; }
-.bt-label { display: flex; align-items: center; min-width: 0; font-size: 12px; color: var(--mute); letter-spacing: 0.5px; }
+.bt-label { position: relative; display: flex; align-items: center; min-width: 0; font-size: 12px; color: var(--mute); letter-spacing: 0.5px; }
+/* While a batch is live the bean tag opens the bean list: the list itself lies over the tag,
+   unseen, and reaches down over the top of the big number so a thumb finds it. */
+.bean-tag.pick::after { content: '▾'; flex: none; color: var(--gold); font-size: 13px; }
+.bean-tag.need .bean-name { color: var(--gold); font-weight: 800; }
+.bean-live { position: absolute; left: -6px; right: 0; top: -6px; width: calc(100% + 6px); height: 44px; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
 /* Bean of the moment: the name gives way (ellipsis), the process tag never does. */
 .sw.bt { flex: none; }
 .bt-word { flex: none; white-space: nowrap; }
@@ -357,6 +371,12 @@ body:not(.roasting) #btnYellow, body:not(.roasting) #btnCrack, body:not(.roastin
 /* ---------- Portrait ---------- */
 @media (orientation: portrait) {
   .bt-val { font-size: clamp(38px, 12vw, 56px); }
+  /* One row at 360 px with the link state, clock, outdoor air, battery and both buttons. */
+  .top-right { gap: 5px; }
+  .topbar .btn-sm { padding: 5px 7px; }
+  .topbar .btn-sm.icon { width: 36px; padding: 0; }
+  /* A drill's own controls take the link button's place and more: the top bar stays one row. */
+  body.drilling #ambText, body.drilling #batText { display: none; }
   /* During a roast the coach line's numbers are in the phase bar. */
   body.roasting #coachBar { display: none; }
 }
@@ -417,8 +437,10 @@ body:not(.roasting) #btnYellow, body:not(.roasting) #btnCrack, body:not(.roastin
   .act-btn { min-height: 40px; font-size: 16px; }
   .act-btn.hold::after { display: inline; margin-left: 6px; }
   .suggest { bottom: 34px; }
-  /* In the top bar's free middle, never over the chart legend or the curve. */
-  .status-msg { top: 7px; max-width: 44vw; padding: 3px 9px; font-size: 12px; }
+  /* In the top bar's free stretch between the link button (or the drill's controls) and the
+     clock: never over the clock, the chart legend or the curve. */
+  .status-msg { top: 7px; left: 86px; transform: none; max-width: calc(100vw - 366px); padding: 3px 9px; font-size: 12px; }
+  body.drilling .status-msg { left: 186px; max-width: calc(100vw - 466px); }
 }
 /* Landscape in a browser tab (address bar showing): the rail has no room for two rows of
    buttons, so they go in one row, as in portrait. */

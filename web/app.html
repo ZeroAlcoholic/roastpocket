@@ -25,10 +25,11 @@
           <button id="btnDrillCharge" class="btn-sm" type="button" aria-label="模擬：把豆子倒入虛擬烘豆機">豆入鍋</button>
           <button id="btnDrillDrop" class="btn-sm" type="button" aria-label="模擬：把豆子倒出虛擬烘豆機">豆出鍋</button>
         </div>
-        <span id="usbPill" class="pill off">未連線</span>
-        <button id="btnConnect" class="btn-sm primary" type="button">連 EL600</button>
+        <button id="btnConnect" class="btn-sm link off" type="button">連 EL600</button>
       </div>
       <div class="top-right">
+        <span id="clockText" class="clock mono" aria-label="現在時間">--:--</span>
+        <span id="ambText" class="meta amb" aria-label="室外氣溫與濕度"></span>
         <span id="savedText" class="meta save" data-level="idle"></span>
         <span id="batText" class="meta">--%</span>
         <button id="btnFull" class="btn-sm icon hidden" type="button" aria-label="全螢幕"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -41,7 +42,7 @@
     <main class="stage">
       <section class="hero">
         <div class="bt-wrap">
-          <div class="bt-label" id="btLabel"><i class="sw bt"></i><span class="bt-word">豆溫</span><span id="beanTag" class="bean-tag hidden"></span></div>
+          <div class="bt-label" id="btLabel"><i class="sw bt"></i><span class="bt-word">豆溫</span><span id="beanTag" class="bean-tag hidden"></span><select id="beanLive" class="bean-live hidden" aria-label="本鍋豆款"></select></div>
           <div class="bt-val" id="btVal">---.-<span class="unit">°C</span></div>
           <div class="bt-sub" id="btSub">等待讀值</div>
         </div>

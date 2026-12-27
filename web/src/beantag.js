@@ -23,7 +23,13 @@ export function batchHasBean(b) {
   return !!b && (!!b.beanId || (!!b.beanName && b.beanName !== '臨時豆'));
 }
 
-export function renderBeanTag(el, model) {
+// live: a batch is in the drum. The tag is then the way to set or change that batch's bean
+// (the bean list under it opens on a tap), so it is always there and says so when no bean
+// is set.
+export function renderBeanTag(el, model0, { live = false } = {}) {
+  const model = model0 || (live ? { name: '選豆', process: '' } : null);
+  el.classList.toggle('pick', live);
+  el.classList.toggle('need', live && !model0);
   const key = model ? `${model.name}\n${model.process}` : '';
   if (el.dataset.key === key) return;
   el.dataset.key = key;
@@ -43,4 +49,16 @@ export function renderBeanTag(el, model) {
     p.textContent = model.process;
     el.appendChild(p);
   }
+}
+
+// The bean list over the tag while a batch is live: same choices as the bean bar's list,
+// showing the live batch's bean. Not touched while it is open (it would close under the finger).
+export function syncLiveSelect(live, source, { show, beanId }) {
+  live.classList.toggle('hidden', !show);
+  if (!show || live.ownerDocument.activeElement === live) return;
+  if (live.dataset.src !== source.innerHTML) {
+    live.innerHTML = source.innerHTML;
+    live.dataset.src = source.innerHTML;
+  }
+  if (live.value !== beanId) live.value = [...live.options].some((o) => o.value === beanId) ? beanId : '';
 }

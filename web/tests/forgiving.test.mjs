@@ -33,8 +33,8 @@ test('chart: estimated first crack is labelled ≈ and drives the phases; a tap 
 });
 
 test('time since first crack: ≈ when estimated, plain when tapped', () => {
-  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '', sinceFcSec: 75, fcApprox: true }), '一爆後≈ 01:15');
-  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, ambientText: '', sinceFcSec: 75 }), '一爆後 01:15');
+  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, sinceFcSec: 75, fcApprox: true }), '一爆後≈ 01:15');
+  assert.equal(heroSubline({ latestOk: true, lastOk: null, nowSec: 0, sinceFcSec: 75 }), '一爆後 01:15');
 });
 
 test('flow highlight moves past an estimated mark instead of pointing back at it', async () => {

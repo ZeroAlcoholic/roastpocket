@@ -18,19 +18,24 @@ export function saveState({ active, savedSlot, nextSlot }) {
   return { text: '', level: 'ok' };
 }
 
+// Wall clock for the top bar: full screen hides the phone's own.
+export function clockText(d) {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 // Line under the big temperature: missing-reading age when stale; after first crack the
 // time since it (the coach line is hidden while roasting, the phase bar is too narrow
-// right after the crack); else outdoor air.
+// right after the crack). Outdoor air is in the top bar.
 // fcApprox: first crack not tapped, counted from its estimate (≈; a tap corrects it).
 // riseC: how far the temperature has moved since first crack. Development is read as time
 // and as this rise together: the same time with twice the rise is a different roast.
-export function heroSubline({ latestOk, lastOk, nowSec, ambientText, sinceFcSec = null, fcApprox = false, riseC = null }) {
+export function heroSubline({ latestOk, lastOk, nowSec, sinceFcSec = null, fcApprox = false, riseC = null }) {
   if (latestOk) {
     if (sinceFcSec !== null) {
       const rise = typeof riseC === 'number' && Number.isFinite(riseC) ? ` ${riseC >= 0 ? '+' : '−'}${Math.abs(riseC).toFixed(1)}°` : '';
       return `一爆後${fcApprox ? '≈' : ''} ${fmtClock(sinceFcSec)}${rise}`;
     }
-    return ambientText ? `室外 ${ambientText}` : '';
+    return '';
   }
   if (lastOk) {
     const ago = Math.max(1, Math.round(nowSec - lastOk.tSec));

@@ -16,7 +16,7 @@
  *   (Older setups: SHEET_ID alone stands for both.)
  * Optional Script Properties:
  *   BEAN_TAB  : Defaults to "最新豆"
- *   BEAN_LIMIT: how many of the newest beans the phone lists. Defaults to 20.
+ *   BEAN_LIMIT: how many of the newest beans the phone lists. Defaults to 25.
  *   BEAN_NEWEST: top | bottom. Where new beans are added in the sheet. Only needed when the
  *               date column cannot tell (no dates); otherwise worked out from the dates.
  *   LOG_TAB   : Defaults to "RoastLog"
@@ -273,7 +273,7 @@ function handleUpload_(cfg, payload, payloadSha) {
   }
 }
 
-var BEAN_LIST_DEFAULT = 20;
+var BEAN_LIST_DEFAULT = 25;
 
 // A sheet date cell as a number to sort by, 0 = "no date here". Understood: a Date cell, and
 // text as year-month-day (2026/11/02, 2026.11.2, 2026年11月2日, ROC 115/11/02), 20261102, and
