@@ -186,6 +186,85 @@ export function plungeCharge(times, temps, i, P = PLUNGE) {
   return { idx: knee, tMs: (earliest + times[afterHole]) / 2, tempC: temps[knee], approx: true };
 }
 
+// Sag test for DROP: on a drum whose probe sits in hot metal and air, emptying the drum does
+// not make the reading plunge. It climbs on for a few seconds, turns, and sinks a degree or
+// two over the next half minute: too slowly for the trend test, whose window is shorter
+// than the fall. With beans in and heat on, a roast past its early minutes does not sink
+// like that (a crash or a stall flattens the curve; it does not take a degree off it).
+// So: the mean of the newest readings lies clearly below the highest such mean of the last
+// while, and is still sinking. "Clearly" scales with the scatter of the readings before the
+// peak, so a noisy probe does not look like a sag. Means over a time window, not over a
+// count of readings: lost readings thin a mean out, they do not stop the test, and no
+// length of unbroken history is needed.
+// The drop is placed at the last moment the reading was still at its top: on a level
+// curve the first such moment is anywhere.
+export const SAG = Object.freeze({
+  fallC: 1,            // below the peak by at least this
+  noiseK: 4,           // ... and by this many times the scatter of one reading
+  meanMs: 5000,        // window of one mean
+  meanMinN: 3,         // valid readings a mean needs
+  lookbackMs: 45000,   // the peak is looked for this far back
+  sinkingC: 0.2,       // newest mean below the one a window earlier by at least this
+  topC: 0.2            // "still at its top": within this of the peak (or within the scatter)
+});
+
+// Returns the index of the drop moment, or -1.
+export function sagDrop(times, temps, i, P = SAG) {
+  if (typeof temps[i] !== 'number') return -1;
+  // Mean of the valid readings in the window that ends at index k.
+  const meanAt = (k) => {
+    let n = 0;
+    let sum = 0;
+    for (let j = k; j >= 0 && times[k] - times[j] < P.meanMs; j--) {
+      if (typeof temps[j] === 'number') { n++; sum += temps[j]; }
+    }
+    return n >= P.meanMinN ? sum / n : null;
+  };
+  const now = meanAt(i);
+  if (now === null) return -1;
+  const means = [];
+  let first = i;
+  let before = null;
+  let peak = -Infinity;
+  let peakIdx = -1;
+  for (let k = i - 1; k >= 0 && times[i] - times[k] <= P.lookbackMs; k--) {
+    const m = meanAt(k);
+    means[k] = m;
+    first = k;
+    if (m === null) continue;
+    if (before === null && times[i] - times[k] >= P.meanMs) before = m;
+    if (m > peak) { peak = m; peakIdx = k; }
+  }
+  if (before === null || before - now < P.sinkingC || peak - now < P.fallC) return -1;
+  // The turn itself must be in view: a mean older than the peak and below it. On a fall
+  // longer than the window the highest mean is just the oldest one, and calling that the
+  // drop would move the drop along with the window.
+  let turned = false;
+  for (let k = first; k < peakIdx && !turned; k++) turned = means[k] !== null && means[k] < peak;
+  if (!turned) return -1;
+  // Scatter of one reading: spread of the steps between neighbours, their mean (the slope)
+  // taken out. Over the whole window: the few steps before a peak that sits at its far
+  // end would say nothing, and a real sag adds little to it.
+  let n = 0;
+  let sum = 0;
+  let sq = 0;
+  for (let k = first + 1; k <= i; k++) {
+    if (typeof temps[k] !== 'number' || typeof temps[k - 1] !== 'number') continue;
+    const d = temps[k] - temps[k - 1];
+    n++; sum += d; sq += d * d;
+  }
+  const scatter = n > 2 ? Math.sqrt(Math.max(0, sq / n - (sum / n) ** 2) / 2) : 0;
+  if (peak - now < P.noiseK * scatter) return -1;
+  const top = peak - Math.max(P.topC, scatter);
+  let last = peakIdx;
+  for (let k = peakIdx + 1; k < i; k++) if (means[k] !== null && means[k] !== undefined && means[k] >= top) last = k;
+  // A mean covers the window that ends at its index: its middle is the moment.
+  let mid = last;
+  while (mid > 0 && times[last] - times[mid - 1] <= P.meanMs / 2) mid--;
+  while (mid < last && typeof temps[mid] !== 'number') mid++;
+  return typeof temps[mid] === 'number' ? mid : -1;
+}
+
 // Is the newest step a fast fall (a plunge that may be starting)?
 export function fallingFast(times, temps, i, P = PLUNGE) {
   let q = i - 1;
@@ -217,6 +296,7 @@ export class EventDetector {
     this.dropIdx = -1;
     this.fcMs = null;
     this.tp = null;
+    this.rearmTp = null;
     this.tpMin = null;
     this.lastBreak = { charge: -1, drop: -1 };
     this.suggestions = [];
@@ -243,7 +323,7 @@ export class EventDetector {
       // The index is compared too: the detector may have dropped the charge and found
       // another one by itself since.
       if (this.chargeIdx < 0 || this.syncedChargeMs !== r.chargeMs || this.chargeIdx !== this.syncedChargeIdx) {
-        const keepTp = this.tp;
+        const keepTp = this.tp || this.rearmTp;
         this.setCharge(r.chargeMs);
         this.syncedChargeMs = r.chargeMs;
         this.syncedChargeIdx = this.chargeIdx;
@@ -328,6 +408,9 @@ export class EventDetector {
 
     // Re-arm for the next batch 60 s after a drop (the empty drum reheats meanwhile).
     if (this.dropIdx >= 0 && sample.tMs - this.times[this.dropIdx] > 60000) {
+      // Kept for syncFromRoast: the suggestion may still be waiting for its answer, and
+      // 不是 puts the detector back on the same batch, whose turning point is long past.
+      this.rearmTp = this.tp;
       this.chargeIdx = -1;
       this.dropIdx = -1;
       this.fcMs = null;
@@ -381,6 +464,12 @@ export class EventDetector {
         } else if (this._riseJump(i)) {
           this.dropIdx = i - 6;
           this._suggest(out, 'drop', i - 6, 'empty-drum-rise', sample.tMs);
+        } else {
+          const peak = sagDrop(this.times, this.temps, i);
+          if (peak >= 0 && this.temps[peak] > this.g.dropMinC && (this.times[peak] - chargeMs) / 1000 > this.g.dropMinRoastSec) {
+            this.dropIdx = peak;
+            this._suggest(out, 'drop', peak, 'sag', sample.tMs);
+          }
         }
       }
     }

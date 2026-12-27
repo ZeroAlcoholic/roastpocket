@@ -10,7 +10,7 @@
 // stops, stamped with the first touch. Recording each tap instead would hit the event
 // double-tap guard and silently lose steps.
 
-import { effectiveEvents, isKnobType } from './roast.js';
+import { effectiveEvents, isKnobType, chargeKnobs } from './roast.js';
 
 export const KNOBS = Object.freeze({
   heat: Object.freeze({ label: '火力', short: '火', min: 0, max: 100, step: 5, band: [70, 90], presets: [0, 60, 70, 75, 80, 85, 90, 100] }),
@@ -22,14 +22,33 @@ export const PICKER_IDLE_MS = 5000;
 
 const isKnobEvent = (ev) => isKnobType(ev.event) && Number.isFinite(Number(ev.value));
 
-export function currentKnobs(events) {
+// Every setting in time order: the ones the roaster noted, and at each charge the ones the
+// charge puts in place (see CHARGE_KNOBS) where they change something.
+export function knobMarks(events) {
+  const marks = [];
   const cur = { heat: null, air: null };
-  for (const ev of effectiveEvents(events)) if (isKnobEvent(ev)) cur[ev.event] = Number(ev.value);
-  return cur;
+  const effective = effectiveEvents(events);
+  const atCharge = chargeKnobs(effective);
+  for (const ev of effective) {
+    if (isKnobEvent(ev)) {
+      cur[ev.event] = Number(ev.value);
+      marks.push({ tMs: ev.press_ms, kind: ev.event, value: cur[ev.event] });
+    } else if (ev.event === 'charge') {
+      for (const [kind, value] of Object.entries(atCharge.get(ev))) {
+        if (cur[kind] === value) continue;
+        cur[kind] = value;
+        marks.push({ tMs: ev.press_ms, kind, value, auto: true });
+      }
+    }
+  }
+  // A setting noted just after an automatic charge's moment sits before it in the list.
+  return marks.map((m, k) => [m, k]).sort((a, b) => a[0].tMs - b[0].tMs || a[1] - b[1]).map((x) => x[0]);
 }
 
-export function knobMarks(events) {
-  return effectiveEvents(events).filter(isKnobEvent).map((ev) => ({ tMs: ev.press_ms, kind: ev.event, value: Number(ev.value) }));
+export function currentKnobs(events) {
+  const cur = { heat: null, air: null };
+  for (const m of knobMarks(events)) cur[m.kind] = m.value;
+  return cur;
 }
 
 // Was the heat turned down after fromMs? (a logged heat setting lower than the one in
@@ -69,6 +88,7 @@ export class KnobBar {
     this.cur = { heat: null, air: null };
     this.pending = {}; // kind -> { value, pressMono, timer }
     this.enabled = false;
+    this.live = true;
     this.open = null;
     this.idleTimer = null;
     el.innerHTML = Object.entries(KNOBS).map(([kind, k]) => `
@@ -177,7 +197,7 @@ export class KnobBar {
       const p = this.pending[kind];
       clearTimeout(p.timer);
       delete this.pending[kind];
-      if (p.value !== this.cur[kind]) this.onSet(kind, p.value, Math.min(p.pressMono, atMono), atMono);
+      if (this.worthNoting(kind, p.value)) this.onSet(kind, p.value, Math.min(p.pressMono, atMono), atMono);
     }
     if (!kinds.length) return;
     this.render();
@@ -193,7 +213,7 @@ export class KnobBar {
     p.value = v;
     p.timer = settleMs === null ? null : setTimeout(() => {
       delete this.pending[kind];
-      if (p.value !== this.cur[kind]) this.onSet(kind, p.value, p.pressMono);
+      if (this.worthNoting(kind, p.value)) this.onSet(kind, p.value, p.pressMono);
       this.render();
       this.onPending();
     }, settleMs);
@@ -202,9 +222,16 @@ export class KnobBar {
     if (fresh) this.onPending();
   }
 
-  update(events, enabled) {
+  // The same value again says nothing during a roast. Between batches it does: it is the
+  // roaster choosing that setting for the next charge, which otherwise starts from its own.
+  worthNoting(kind, value) {
+    return value !== this.cur[kind] || !this.live;
+  }
+
+  update(events, enabled, live = true) {
     this.cur = currentKnobs(events);
     this.enabled = enabled;
+    this.live = live;
     if (!enabled) {
       // No session: a change still grouping has nowhere to go (flush() runs before END).
       for (const p of Object.values(this.pending)) clearTimeout(p.timer);

@@ -10,7 +10,7 @@ import { RoastStateMachine, extractBatches } from '../src/roast.js';
 globalThis.localStorage = { getItem: () => null, setItem: () => {} };
 const { LiveAssist } = await import('../src/assist.js');
 
-function run({ dismiss = false, undoFirstCharge = false } = {}) {
+function run({ dismiss = false, undoFirstCharge = false, curve = null, crackAtSec = null } = {}) {
   const roast = new RoastStateMachine();
   let now = 0;
   const notes = [];
@@ -32,13 +32,15 @@ function run({ dismiss = false, undoFirstCharge = false } = {}) {
   // The probe keeps reading after the last drop (the session is still open), long enough
   // for the last suggestion to run out.
   let undone = false;
-  const readings = simulateSession();
+  const pops = [];
+  const readings = curve || simulateSession();
   const last = readings[readings.length - 1];
-  for (let k = 0; k < 150; k++) readings.push({ tempC: last.tempC });
+  if (!curve) for (let k = 0; k < 150; k++) readings.push({ tempC: last.tempC });
   readings.forEach((r, k) => {
     now = k * 1000;
+    if (crackAtSec !== null && k === Math.round(crackAtSec) && roast.live) { roast.record('crack', { pressMs: now, confirmMs: now, utcMs: 0 }); assist.syncRoast(); }
     assist.onSample({ tMs: now, status: r.tempC === null ? 'timeout' : 'ok', tempC: r.tempC });
-    if (dismiss && assist.pending) assist.dropSuggestion(assist.pending);
+    if (dismiss && assist.pending) { pops.push(now); assist.dropSuggestion(assist.pending); }
     // 撤回 right after the first automatic charge, while the reading is still plunging.
     if (undoFirstCharge && notes.length === 1 && roast.live && !undone) {
       undone = true;
@@ -48,7 +50,7 @@ function run({ dismiss = false, undoFirstCharge = false } = {}) {
       assist.syncRoast();
     }
   });
-  return { roast, notes };
+  return { roast, notes, pops };
 }
 
 test('nobody taps: every charge and drop of a 3-batch session is still recorded, marked automatic', () => {
@@ -77,6 +79,12 @@ test('不是 (dismiss) still throws a drop suggestion away: that drop is not rec
   const batches = extractBatches(roast.events);
   assert.equal(batches.length, 1, 'the first charge is recorded; without its drop no second batch starts');
   assert.equal(batches[0].drop, null);
+});
+
+test('不是 answers the whole fall: the same drop is not suggested again a second later', () => {
+  const { pops } = run({ dismiss: true });
+  assert.ok(pops.length >= 1);
+  for (let k = 1; k < pops.length; k++) assert.ok(pops[k] - pops[k - 1] > 30000, `suggested again after ${(pops[k] - pops[k - 1]) / 1000} s`);
 });
 
 test('撤回 of an automatic charge: the same fall does not record it again; the next batch is recorded', () => {
@@ -141,4 +149,60 @@ test('撤回 steps back: an automatic charge is still undoable after the bean se
   d.record('charge', { pressMs: 800000, confirmMs: 802000, utcMs: 0, note: 'auto-unconfirmed:plunge' });
   assert.ok(d.record('undo', { pressMs: 803000, confirmMs: 803000, utcMs: 0 }));
   assert.equal(d.record('undo', { pressMs: 804000, confirmMs: 804000, utcMs: 0 }), null, 'the earlier batch stays closed');
+});
+
+// A drum that cools slowly: level preheat, beans in at 30 s, a steady climb, and after the
+// drop a reading that climbs on for 5 s and then sinks a tenth of a degree per second.
+// dipAt: the reading sinks 1.5 °C over 20 s and comes back (beans still in).
+// nextChargeAfter: the next beans go in that many seconds after the drop.
+function slowDrum({ dropAt = 700, dipAt = null, nextChargeAfter = null, tail = 200 } = {}) {
+  const out = [];
+  let c = 200;
+  for (let s = 0; s <= dropAt + tail; s++) {
+    if (s < 30) c = 200;
+    else if (s < 60) c -= 3.3;
+    else if (s <= dropAt + 5) c += 0.17;
+    else if (nextChargeAfter !== null && s > dropAt + nextChargeAfter) c -= s <= dropAt + nextChargeAfter + 30 ? 3.3 : -0.17;
+    else c -= 0.1;
+    const dip = dipAt !== null && s >= dipAt && s < dipAt + 40 ? 1.5 * (1 - Math.abs(s - dipAt - 20) / 20) + 0.17 * (s - dipAt) : 0;
+    out.push({ tempC: Math.round((c - dip) * 10) / 10 });
+  }
+  return out;
+}
+const mark = (notes, type) => notes.filter((n) => n.startsWith(type + ':')).map((n) => n.split('@')[1].split('/').map(Number));
+
+test('slow-cooling drum, nobody taps: the drop is recorded near the turn, once', () => {
+  const { notes } = run({ curve: slowDrum() });
+  const drops = mark(notes, 'drop');
+  assert.equal(drops.length, 1, notes.join(' | '));
+  assert.ok(Math.abs(drops[0][0] - 700) <= 12, notes.join(' | '));
+});
+
+test('a dip that comes back with beans in does not end the batch; the real drop is still recorded', () => {
+  const { notes } = run({ curve: slowDrum({ dipAt: 450 }) });
+  const drops = mark(notes, 'drop');
+  assert.equal(drops.length, 1, notes.join(' | '));
+  assert.ok(Math.abs(drops[0][0] - 700) <= 12, notes.join(' | '));
+});
+
+test('the next beans go in while the drop still waits for an answer: drop and charge are both recorded then', () => {
+  const { roast, notes } = run({ curve: slowDrum({ nextChargeAfter: 50 }) });
+  const drops = mark(notes, 'drop');
+  const charges = mark(notes, 'charge');
+  assert.equal(drops.length, 1, notes.join(' | '));
+  assert.ok(Math.abs(drops[0][0] - 700) <= 12, notes.join(' | '));
+  assert.equal(charges.length, 2, notes.join(' | '));
+  // Placed at its own moment; recorded once the detector watches for a charge again, well
+  // before the drop suggestion alone would have run out.
+  assert.ok(Math.abs(charges[1][0] - 750) <= 5 && charges[1][1] - charges[1][0] <= 30, `second charge ${charges[1]}`);
+  assert.equal(extractBatches(roast.events).length, 2);
+});
+
+test('a drop found by the empty-drum rise is not withdrawn by the rise that found it', async () => {
+  const { simulateRoast } = await import('../src/simulate.js');
+  const { samples, truth } = simulateRoast({ postDrop: 'rise', totalSec: 660, postDropSec: 200 });
+  const { notes } = run({ curve: samples.map((s) => ({ tempC: s.tempC })), crackAtSec: truth.fcSec });
+  const drops = mark(notes, 'drop');
+  assert.equal(drops.length, 1, notes.join(' | '));
+  assert.ok(Math.abs(drops[0][0] - truth.dropSec) <= 8, notes.join(' | '));
 });

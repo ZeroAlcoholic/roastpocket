@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { simulateRoast, scenarioMatrix } from '../src/simulate.js';
-import { detectEvents, EventDetector, checkTop, btBreak } from '../src/detect.js';
+import { detectEvents, EventDetector, checkTop, btBreak, sagDrop } from '../src/detect.js';
 import { computeProfile, wcrcScore, weightLossPct, compareToReference } from '../src/profile.js';
 import { olsRorSeries } from '../src/ror.js';
 import { computeOlsRor } from '../src/roast.js';
@@ -307,4 +307,77 @@ test('detector: a charge 10 s after the session opens, and one right after a 30 
     const b = detectEvents(holed).charge;
     assert.ok(b && Math.abs(b.tMs - chargeMs) <= 3000 && b.atMs - chargeMs <= 8000, `${sc.id}: after a link hole`);
   }
+});
+
+// ---- DROP on a drum that cools slowly: the reading climbs on, turns and sinks a degree or two.
+// 1 Hz curve: rises riseCPerS until the drop, keeps rising for lagSec, then sinks sinkCPerS.
+function slowDrop({ preSec = 120, postSec = 60, riseCPerS = 0.15, lagSec = 5, sinkCPerS = 0.08, noise = 0, lose = () => false } = {}) {
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const times = [];
+  const temps = [];
+  for (let s = 0; s <= preSec + postSec; s++) {
+    const x = s - preSec;
+    const top = 190 + riseCPerS * (preSec + lagSec);
+    const c = x <= lagSec ? 190 + riseCPerS * s : top - sinkCPerS * (x - lagSec);
+    times.push(s * 1000);
+    temps.push(lose(s) ? null : Math.round((c + (rnd() - 0.5) * 2 * noise) * 10) / 10);
+  }
+  return { times, temps, dropMs: preSec * 1000 };
+}
+const firstSag = (c) => { for (let i = 0; i < c.times.length; i++) { const k = sagDrop(c.times, c.temps, i); if (k >= 0) return { seenMs: c.times[i], tMs: c.times[k] }; } return null; };
+
+test('sag: a drop that only takes a degree off the reading is found, placed near the turn', () => {
+  for (const c of [slowDrop(), slowDrop({ sinkCPerS: 0.05, postSec: 90 }), slowDrop({ noise: 0.2 }), slowDrop({ riseCPerS: 0.02 })]) {
+    const hit = firstSag(c);
+    assert.ok(hit, 'found');
+    assert.ok(hit.seenMs > c.dropMs && hit.seenMs - c.dropMs <= 40000, `seen ${(hit.seenMs - c.dropMs) / 1000} s after`);
+    assert.ok(Math.abs(hit.tMs - c.dropMs) <= 12000, `placed ${(hit.tMs - c.dropMs) / 1000} s off`);
+  }
+});
+
+test('sag: lost readings and a link hole over the turn do not hide the drop; little history is enough', () => {
+  const thin = firstSag(slowDrop({ lose: (s) => s % 3 === 0 }));
+  assert.ok(thin, 'every third reading lost');
+  const hole = slowDrop({ lose: (s) => s >= 115 && s < 130 });
+  const h = firstSag(hole);
+  assert.ok(h && h.seenMs - hole.dropMs <= 40000, 'hole over the turn');
+  const short = slowDrop({ preSec: 12 });
+  assert.ok(firstSag(short), '12 s of readings before the drop');
+});
+
+test('sag: not a drop — a roast that flattens, a level noisy reading, a short dip, a steady rise', () => {
+  const never = (c, why) => assert.equal(firstSag(c), null, why);
+  never(slowDrop({ sinkCPerS: 0, postSec: 300 }), 'flattens and stays level');
+  never(slowDrop({ sinkCPerS: -0.03, postSec: 300 }), 'slows down but keeps rising');
+  never(slowDrop({ riseCPerS: 0, sinkCPerS: 0, postSec: 600, noise: 1 }), 'level, scattered by a degree');
+  never(slowDrop({ riseCPerS: 0.1, sinkCPerS: -0.1, postSec: 300, noise: 0.6 }), 'steady noisy rise');
+  // Half a degree down and back: within what a burner change does with beans in.
+  const dip = slowDrop({ sinkCPerS: 0, postSec: 120 });
+  for (let k = 140; k < 150; k++) dip.temps[k] -= 0.5;
+  never(dip, 'half a degree down for ten seconds');
+});
+
+test('detector: slow-cooling drops are suggested in every scenario, and never before the drop', () => {
+  for (const noiseC of [0.15, 0.4]) {
+    for (const sc of MATRIX.filter((s) => s.postDrop === 'fall')) {
+      const { samples, truth } = simulateRoast({ ...sc, noiseC, postDropFallC: 4, postDropTauSec: 40 });
+      const ev = detectEvents(samples, { fcMs: truth.fcSec * 1000 });
+      assert.ok(ev.drop, `${sc.id} noise ${noiseC}: no drop`);
+      assert.ok(Math.abs(ev.drop.tMs / 1000 - truth.dropSec) <= 8, `${sc.id} noise ${noiseC}: drop off ${ev.drop.tMs / 1000 - truth.dropSec}`);
+    }
+  }
+});
+
+test('sag: on a long fall the drop stays where it was found; once the turn is out of view nothing is reported', () => {
+  const c = slowDrop({ postSec: 300 });
+  const placed = [];
+  let lastSeen = 0;
+  for (let i = 0; i < c.times.length; i++) {
+    const k = sagDrop(c.times, c.temps, i);
+    if (k >= 0) { placed.push(c.times[k]); lastSeen = c.times[i]; }
+  }
+  assert.ok(placed.length > 5);
+  for (const p of placed) assert.ok(Math.abs(p - c.dropMs) <= 12000, `placed ${(p - c.dropMs) / 1000} s off`);
+  assert.ok(lastSeen - c.dropMs <= 60000, `still reported ${(lastSeen - c.dropMs) / 1000} s after the drop`);
 });

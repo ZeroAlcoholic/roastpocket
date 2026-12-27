@@ -36,6 +36,7 @@ const ASSETS = [
   './src/hints.js',
   './src/calib.js',
   './src/beantag.js',
+  './src/chargeremind.js',
   './src/linkalert.js',
   './src/sessionlock.js',
   './vendor/qrcode.mjs',

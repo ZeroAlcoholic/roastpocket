@@ -222,7 +222,7 @@ assert -1.0 in d['temp2']  # gap preserved as -1.0
 assert d['timeindex'][0] >= 0 and d['timeindex'][2] > d['timeindex'][1] > d['timeindex'][0]
 assert d['timeindex'][6] > d['timeindex'][2]
 assert d['weight'] == [350, 0, 'g']
-assert d['specialeventstype'] == [3]
+assert d['specialeventstype'] == [0, 3, 3]  # damper and burner as the charge sets them, then the noted change
 c = d['computed']
 assert c['CHARGE_BT'] == 105 and c['DRY_time'] == 30 and c['FCs_time'] == 60, c
 assert c['DROP_time'] == 80 and c['totaltime'] == 80 and c['finishphasetime'] == 20, c

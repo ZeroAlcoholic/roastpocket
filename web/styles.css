@@ -300,6 +300,7 @@ body:not(.roasting) #btnYellow, body:not(.roasting) #btnCrack, body:not(.roastin
 /* Bean not chosen before a charge: outlined like the next-step button. */
 .bean-bar select.need { box-shadow: 0 0 0 3px var(--gold); }
 .hint-chip { position: absolute; z-index: 7; transform: translate(-100%, -100%); padding: 3px 9px; border-radius: 8px; background: rgba(58, 44, 8, 0.92); border: 1px solid var(--st-warn); color: #ffe3a3; font-size: 18px; font-weight: 800; white-space: nowrap; pointer-events: none; }
+.charge-remind { position: absolute; left: 50%; top: 38%; z-index: 8; transform: translate(-50%, -50%); padding: 10px 18px; border-radius: 14px; background: rgba(58, 44, 8, 0.94); border: 2px solid var(--gold); color: #ffe3a3; font-size: 26px; font-weight: 800; white-space: nowrap; pointer-events: none; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
 .suggest { position: absolute; left: 6px; right: 6px; bottom: 40px; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: #3a2c08; border: 2px solid var(--st-warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); }
 .suggest .sg-text { flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
 .suggest .sg-text b { font-size: 17px; color: #ffe3a3; }

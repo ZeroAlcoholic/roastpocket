@@ -266,6 +266,41 @@ export function nextCrackType(r) {
 export const KNOB_TYPES = Object.freeze(['heat', 'air']);
 export const isKnobType = (type) => KNOB_TYPES.includes(type);
 
+// Where the knobs stand when the beans go in: damper shut, burner on at its starting
+// setting. Every charge puts the logged settings there, so the roaster only notes what
+// differs. Part of the charge, not marks of their own: taking the charge back takes them
+// back, and 撤回 still has one mark to step over.
+export const CHARGE_KNOBS = Object.freeze({ heat: 70, air: 0 });
+
+// Knob settings each charge starts with: Map of charge event -> { heat, air }.
+//   damper: shut, whatever it was (it is opened to cool and clear the drum between batches).
+//   burner: a setting noted while no batch was live is the roaster's choice for this batch;
+//           without one, or with the burner noted off, the starting setting.
+// A setting noted at or after the charge moment stays even when it comes earlier in the
+// list (an automatic charge is recorded a few seconds after the moment it is placed at).
+export function chargeKnobs(effective) {
+  const out = new Map();
+  const noted = {};
+  // "While no batch was live" goes by the moments, not by the place in the list: an
+  // automatic drop is recorded well after the moment it is placed at, and a setting noted
+  // in between already belongs to the next batch.
+  let idleFromMs = -Infinity;
+  const num = (ev) => Number(ev.value);
+  for (const ev of effective) {
+    if (isKnobType(ev.event) && Number.isFinite(num(ev))) {
+      noted[ev.event] = ev;
+    } else if (ev.event === 'charge') {
+      const after = (kind) => (noted[kind] && noted[kind].press_ms >= ev.press_ms ? num(noted[kind]) : null);
+      const idleHeat = noted.heat && noted.heat.press_ms >= idleFromMs && num(noted.heat) > 0 ? num(noted.heat) : null;
+      out.set(ev, { heat: after('heat') ?? idleHeat ?? CHARGE_KNOBS.heat, air: after('air') ?? CHARGE_KNOBS.air });
+      idleFromMs = Infinity;
+    } else if (ev.event === 'drop') {
+      idleFromMs = ev.press_ms;
+    }
+  }
+  return out;
+}
+
 export function effectiveEvents(events) {
   const effective = [];
   for (const ev of events) {
@@ -286,10 +321,12 @@ export function extractBatches(events) {
   const effective = effectiveEvents(events);
   const byBatch = new Map();
   const knobs = { heat: null, air: null };
+  const atCharge = chargeKnobs(effective);
   let live = false;
   for (const ev of effective) {
     const isKnob = isKnobType(ev.event);
     if (isKnob && Number.isFinite(Number(ev.value))) knobs[ev.event] = Number(ev.value);
+    if (ev.event === 'charge') Object.assign(knobs, atCharge.get(ev));
     if (ev.event === 'charge') live = true;
     if (ev.event === 'drop' || ev.event === 'end') live = false;
     if (isKnob && !live) continue;

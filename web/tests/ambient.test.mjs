@@ -76,7 +76,8 @@ test('.alog: knob values on the Artisan scale and ambient fields only when a rea
   for (let s = 0; s <= 320; s++) samples.push({ slot: s, tMs: s * 1000, status: 'ok', raw257: 1500, tempC: 150 });
   const [b] = extractBatches(r.events);
   const withAmb = buildAlog(b, samples, { sessionId: 'S', ambient: { 1: parseAmbient(REPLY) } });
-  assert.match(withAmb, /'specialeventsvalue': \[9, 5\]/);
+  // Damper 0 and burner 70 come with the charge; then the two noted changes.
+  assert.match(withAmb, /'specialeventsvalue': \[0, 8, 9, 5\]/);
   assert.match(withAmb, /'ambientTemp': 19/);
   assert.match(withAmb, /'ambient_humidity': 94/);
   assert.match(withAmb, /'ambient_pressure': 1019\.2/);

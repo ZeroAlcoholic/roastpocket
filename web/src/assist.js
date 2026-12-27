@@ -21,6 +21,11 @@ const SUGGEST_TTL_MS = 90000;
 // returns the same knee, the trend test an onset a few seconds from it). Only that is
 // held back: beans that really go in shortly after must still be recorded.
 const REDETECT_MS = 10000;
+// A suggestion answered 不是 stays answered for the fall it came from: the detector sees
+// that fall for as long as its peak is in view, and may place it some seconds apart.
+const REDISMISS_MS = 30000;
+// Above the suggested drop's own reading by more than the reading's last digit wobbles.
+const RECOVER_C = 0.3;
 // The batch summary covers the chart. After this long the chart comes back by itself, so
 // the next charge is watched on the curve without a tap (the coach line reopens it).
 export const SUMMARY_SHOW_MS = 30000;
@@ -55,7 +60,7 @@ export class LiveAssist {
     this.d = deps;
     this.detector = new EventDetector();
     this.pending = null;      // current suggestion awaiting a tap
-    this.dismissed = new Set();
+    this.dismissed = [];
     this.detectedLog = [];    // every detection, for the summary note
     this.ref = null;          // reference batch { bt, ror, label, totalSec }
     this.cursorSec = null;
@@ -73,7 +78,7 @@ export class LiveAssist {
   resetSession() {
     this.detector.reset();
     this.pending = null;
-    this.dismissed.clear();
+    this.dismissed = [];
     this.undoneCharges = [];
     this.detectedLog = [];
     this.ref = null;
@@ -97,8 +102,23 @@ export class LiveAssist {
   onSample(row) {
     const found = this.detector.push(row);
     const roast = this.d.getRoast();
+    // A sag that climbs back above the level it left: the beans are still in, and the
+    // suggestion is answered like 不是. Only for the sag test: a drop found by the
+    // empty-drum-rise test is a reading that climbs.
+    if (this.pending && this.pending.type === 'drop' && this.pending.method === 'sag' && row.status === 'ok' && typeof row.tempC === 'number' && row.tempC > this.pending.tempC + RECOVER_C) {
+      this.dropSuggestion(this.pending);
+    }
     for (const f of found) {
       if (f.type === 'tp') continue;
+      // The next beans are going in while the drop still waits for its answer: that is
+      // the answer. The charge is found again on the next reading and recorded then.
+      if (f.type === 'charge' && roast.live && this.pending && this.pending.type === 'drop') {
+        const p = this.pending;
+        this.pending = null;
+        Promise.resolve(this.d.record('drop', p.tMs, `auto-unconfirmed:${p.method}`)).then((ok) => { if (!ok) this.dropSuggestion(p); });
+        this.detector.forget('charge');
+        continue;
+      }
       this.detectedLog.push({ ...f, batch: roast.batch + (f.type === 'charge' ? 1 : 0) });
       const wanted = (f.type === 'charge' && !roast.live) || (f.type === 'drop' && roast.live);
       if (wanted && f.type === 'charge') {
@@ -107,7 +127,11 @@ export class LiveAssist {
         // not on screen. One that was taken back is not recorded again from the same fall.
         if (this.undoneCharges.some((ms) => Math.abs(ms - f.tMs) <= REDETECT_MS)) this.detector.forget('charge');
         else Promise.resolve(this.d.record('charge', f.tMs, `auto-unconfirmed:${f.method}`)).then((ok) => { if (!ok) this.dropSuggestion(f); });
-      } else if (wanted && !this.dismissed.has(`${f.type}@${f.tMs}`)) {
+      } else if (wanted && this.wasDismissed(f)) {
+        // Still the fall that 不是 answered. The detector lets go of it and keeps looking:
+        // holding on to it, it would stop watching for the real drop.
+        this.detector.forget(f.type);
+      } else if (wanted) {
         this.pending = f;
         if (navigator.vibrate) { try { navigator.vibrate([80, 60, 80]); } catch (_e) {} }
       }
@@ -130,8 +154,13 @@ export class LiveAssist {
 
   // Dismissed or expired: the detector forgets its unconfirmed step, then follows the
   // confirmed roast state again (otherwise it would never suggest the real event).
+  // The same fall is found again second after second, and not always at the same second.
+  wasDismissed(f) {
+    return this.dismissed.some((d) => d.type === f.type && Math.abs(d.tMs - f.tMs) <= REDISMISS_MS);
+  }
+
   dropSuggestion(s) {
-    this.dismissed.add(`${s.type}@${s.tMs}`);
+    this.dismissed.push({ type: s.type, tMs: s.tMs });
     this.pending = null;
     this.detector.forget(s.type);
     this.syncRoast();

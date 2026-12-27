@@ -6,6 +6,7 @@
 
 import { El600UsbClient, readWithRetry } from './usb.js';
 import { beanTagModel, renderBeanTag, syncLiveSelect } from './beantag.js';
+import { ChargeRemind, chargeRemindText } from './chargeremind.js';
 import {
   HOLD_MS,
   UNDO_WINDOW_MS,
@@ -66,6 +67,7 @@ let simMode = false;
 let drill = null; // { plant, el600 } virtual roaster + faulty EL600 for drill mode
 let assist = null;
 let knobBar = null;
+let chargeRemind = null;
 // Personal calibration (calib.js): sheet rows of the sessions on the phone, plus the
 // batches finished in this session. The session rows are rebuilt from the events (see
 // refreshLiveCalib), so a drop taken back stops counting and a resumed session keeps its
@@ -591,6 +593,7 @@ async function recordHumanEvent(type, { pressMono, confirmMono, value = null, no
     if (done) assist.showSummary(done);
   }
   if (type === 'charge') {
+    chargeRemind.show(chargeRemindText(currentKnobs(roast.events)));
     $('summaryCard').classList.add('hidden');
     captureAmbient(ev.batch).catch((err) => setAlert(`室外溫濕度未存：${err.message}`));
   }
@@ -883,7 +886,9 @@ function paintUi() {
 
   const dropUndoActive = roast.lastEvent && roast.lastEvent.event === 'drop' && undoLeftMs >= 0;
   $('btnEnd').disabled = !active || roast.live || dropUndoActive;
-  knobBar.update(roast.events, active);
+  knobBar.update(roast.events, active, roast.live);
+  // The charge it spoke for was taken back, or the batch is over.
+  if (!roast.live) chargeRemind.hide();
   $('drillBar').classList.toggle('hidden', !(simMode && active));
   document.body.classList.toggle('drilling', simMode && active);
 }
@@ -1151,6 +1156,7 @@ async function boot() {
   bindLongPress($('btnDrop'), 'drop');
   bindLongPress($('btnEnd'), 'end');
 
+  chargeRemind = new ChargeRemind($('chargeRemind'));
   knobBar = new KnobBar($('knobBar'), (kind, value, pressMono, confirmMono = performance.now()) => {
     if (!session) { setStatus('先開始場次'); return; }
     recordHumanEvent(kind, { pressMono, confirmMono, value });

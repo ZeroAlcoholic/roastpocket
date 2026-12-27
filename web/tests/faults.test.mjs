@@ -201,15 +201,15 @@ test('knob notes between batches belong to the next batch; .alog starts it with 
   assert.ok(rec('charge', 800000));
   const [b1, b2] = extractBatches(r.events);
   assert.deepEqual(b1.adjustments.map((e) => `${e.event}${e.value}`), ['heat2'], 'batch 1 keeps only its own in-roast change');
-  assert.deepEqual(b1.startKnobs, { heat: 3, air: null });
+  assert.deepEqual(b1.startKnobs, { heat: 3, air: 0 }, 'burner as noted in preheat; the damper is shut at every charge');
   assert.deepEqual(b2.adjustments, []);
-  assert.deepEqual(b2.startKnobs, { heat: 4, air: 2 });
+  assert.deepEqual(b2.startKnobs, { heat: 4, air: 0 });
   const samples = [];
   for (let s = 0; s <= 900; s++) samples.push({ slot: s, tMs: s * 1000, status: 'ok', raw257: 1500, tempC: 150 });
   const alog = buildAlog(b2, samples, { sessionId: 'T' });
-  assert.match(alog, /'specialeventsStrings': \['風門 2（入豆時）', '火力 4（入豆時）'\]/);
+  assert.match(alog, /'specialeventsStrings': \['風門 0（入豆時）', '火力 4（入豆時）'\]/);
   const alog1 = buildAlog(b1, samples, { sessionId: 'T' });
-  assert.match(alog1, /'specialeventsStrings': \['火力 3（入豆時）', '火力 2'\]/, 'nothing from after the drop is clamped onto batch 1');
+  assert.match(alog1, /'specialeventsStrings': \['風門 0（入豆時）', '火力 3（入豆時）', '火力 2'\]/, 'nothing from after the drop is clamped onto batch 1');
 });
 
 test('knob bar: undo cancels a change that is still grouping (nothing recorded)', async () => {
